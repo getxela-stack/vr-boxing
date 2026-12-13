@@ -10,6 +10,8 @@
   button, input { font-size: 28px; padding: 14px 28px; border-radius: 10px; border: 0; }
   button { background: #e33; color: #fff; cursor: pointer; }
   input { width: 6ch; text-align: center; }
+  button.small { font-size: 18px; padding: 10px 18px; background: #2f66a8; }
+  #botRow { font-size: 18px; }
   #code { font-size: 96px; font-weight: 800; letter-spacing: 8px; }
   #status { font-size: 22px; opacity: .85; text-align: center; max-width: 90vw; }
   #credits { position: absolute; bottom: 10px; left: 0; right: 0; font-size: 12px; opacity: .6; text-align: center; padding: 0 12px; }
@@ -28,6 +30,11 @@
 <div id="menu">
   <h1>VR BOXING</h1>
   <div id="choose"><button id="host">HOST</button> <button id="join">JOIN</button></div>
+  <div id="botRow">or fight a bot:
+    <button class="small" data-bot="0">EASY</button>
+    <button class="small" data-bot="1">NORMAL</button>
+    <button class="small" data-bot="2">HARD</button>
+  </div>
   <div id="joinRow" style="display:none">
     <input id="codeIn" inputmode="numeric" maxlength="4" placeholder="0000">
     <button id="go">CONNECT</button>
@@ -332,12 +339,15 @@ function poseBoxer(hd, headQuat, ryaw) {
   const B = boxer.B, w = boxer.wrap;
   boxer.maxHeadY = Math.max(boxer.maxHeadY, Math.min(hd.y, 2.1));        // learn the player's standing height
   w.scale.setScalar((boxer.maxHeadY - 0.1) / boxer.headH);
-  w.rotation.y = ryaw + BOXER_YAW;
-  w.position.set(hd.x, 0, hd.z);
+  w.rotation.set(-remote.fall * 1.5, ryaw + BOXER_YAW, 0, 'YXZ');       // falls flat on his back when knocked out
+  w.position.set(hd.x, remote.fall * 0.16, hd.z);                         // lifted a little so his back rests on the canvas
   for (const d of boxer.driven) d.b.quaternion.copy(d.q);                // back to the rest pose
   B.Hips.position.copy(boxer.hipsPos0);
   w.updateMatrixWorld(true);
+  if (remote.fall) return;
   B.LeftFoot.getWorldPosition(_footL); B.RightFoot.getWorldPosition(_footR);   // feet stay planted here
+  const rk = remote.target && remote.target.k;                         // ...unless that leg is kicking
+  if (Array.isArray(rk) && rk.length >= 4) (rk[3] < 0 ? _footL : _footR).set(+rk[0], +rk[1], +rk[2]);
   // move the hips so the head bone sits just under the player's eyes (ducking bends the knees)
   B.Head.getWorldPosition(_ba);
   B.Hips.getWorldPosition(_bb);
@@ -359,8 +369,8 @@ function poseBoxer(hd, headQuat, ryaw) {
 }
 
 // ---------- networking ----------
-$('host').onclick = () => { audio(); isHost = true; $('choose').style.display = 'none'; startHost(); };
-$('join').onclick = () => { audio(); $('choose').style.display = 'none'; $('joinRow').style.display = 'block'; $('codeIn').focus(); };
+$('host').onclick = () => { audio(); isHost = true; $('botRow').style.display = 'none'; $('choose').style.display = 'none'; startHost(); };
+$('join').onclick = () => { audio(); $('botRow').style.display = 'none'; $('choose').style.display = 'none'; $('joinRow').style.display = 'block'; $('codeIn').focus(); };
 $('go').onclick = joinRoom;
 $('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
 
@@ -396,18 +406,20 @@ function setupConn(c) {
 }
 
 let vrButtonAdded = false;
-function onConnected() {
+const HELP = 'VR: punch, block with your gloves, squeeze GRIP to kick (hand height sets kick height), thumbstick moves.  Desktop: click = punch, F = kick, right mouse / Space = guard, WASD = move';
+function onConnected() { enterFight('Connected — press ENTER VR.  ' + HELP); }
+function enterFight(text) {
   connected = true;
   reset();
   rig.position.set(0, 0, isHost ? 1 : -1);      // 2 m apart, facing each other
   rig.rotation.y = isHost ? 0 : Math.PI;
   $('menu').style.display = 'none';
   $('bar').style.display = 'block';
-  status('Connected — put on the headset and press ENTER VR.  Block punches with your gloves.  Desktop: click = punch, hold right mouse or Space = guard, mouse = look, WASD = move');
+  status(text);
   if (!vrButtonAdded) { document.body.appendChild(VRButton.createButton(renderer)); vrButtonAdded = true; }
 }
 
-function send(msg) { if (conn && conn.open) conn.send(msg); }
+function send(msg) { if (bot) { botReceive(msg); return; } if (conn && conn.open) conn.send(msg); }
 
 function onData(d) {
   if (!d || typeof d !== 'object') return;
@@ -434,7 +446,8 @@ function onData(d) {
 }
 
 function reset() {
-  hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false;
+  hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false; remote.fall = 0;
+  if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; }
   ignoreHpUntil = performance.now() + 500;      // ignore stale hp packets still in flight
   bell(1);
 }
@@ -453,10 +466,128 @@ function buzz(i, strength, ms) {
   } catch (e) { /* no haptics */ }
 }
 
+// ---------- kicks ----------
+const kick = { t: -1, side: 1, hit: false, last: 0, start: new THREE.Vector3(), target: new THREE.Vector3(), pos: new THREE.Vector3(), hip: new THREE.Vector3() };
+const kickLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 1, 10), new THREE.MeshStandardMaterial({ color: 0xe0ac7e, roughness: 0.7 }));
+const kickFoot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+kickLeg.visible = kickFoot.visible = false; scene.add(kickLeg, kickFoot);
+const _kv = new THREE.Vector3();
+function startKick(side, height) {               // foot swings from the floor to a point 1.15 m in front of you
+  const now = performance.now();
+  if (!connected || koAt || kick.t >= 0 || now - kick.last < 900) return;
+  camera.getWorldPosition(_p); camera.getWorldDirection(_fwd);
+  const lookY = _fwd.y; _fwd.y = 0;
+  if (_fwd.lengthSq() < 1e-6) return;
+  _fwd.normalize(); _right.crossVectors(_fwd, UP);
+  const y = height !== undefined ? height : _p.y - 0.45 + lookY * 1.5;
+  kick.hip.copy(_p).addScaledVector(_right, side * 0.12); kick.hip.y = Math.max(0.5, _p.y - 0.75);
+  kick.start.copy(kick.hip); kick.start.y = 0.1;
+  kick.target.copy(_p).addScaledVector(_fwd, 1.15); kick.target.y = Math.max(0.25, Math.min(1.85, y));
+  kick.side = side; kick.t = 0; kick.hit = false; kick.last = now;
+}
+for (const c of ctrls) c.addEventListener('squeezestart', () => {
+  audio(); c.userData.glove.getWorldPosition(_kv);
+  startKick(c.userData.hand === 'left' ? -1 : 1, _kv.y);
+});
+
+// ---------- bot opponent (plays the "other player" locally, no network) ----------
+let bot = null;
+const BOT_LEVELS = [
+  { name: 'EASY',   windup: 0.55, gap: [2.2, 3.6], dmg: 7,  speed: 0.6 },
+  { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9 },
+  { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2 },
+];
+function startBot(level) {
+  audio();
+  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI };
+  isHost = true;
+  enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
+}
+window.__dbg.look = (y, p) => { yaw = y; pitch = p; };
+window.__dbg.state = () => ({ hp, remoteHp, koAt, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk } });
+for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
+function botReceive(msg) {                        // what the bot does with the messages I would send a human
+  if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
+  bot.hp = Math.max(0, bot.hp - msg.damage);
+  bot.stun = 0.3; bot.recoil = 1;
+  if (bot.atk && bot.atk.t < bot.L.windup) bot.atk = null;     // a clean hit interrupts a punch he was loading
+}
+const _bh = new THREE.Vector3(), _bF = new THREE.Vector3(), _bS = new THREE.Vector3(), _bg = [new THREE.Vector3(), new THREE.Vector3()];
+const _bs = new THREE.Vector3(), _bfoot = new THREE.Vector3(), _pg = new THREE.Vector3(), _botQ = new THREE.Quaternion();
+function botStrike(a, g, vr) {                    // his glove/foot is at g: did I block it, or did it land?
+  const at = [r3(g.x), r3(g.y), r3(g.z)];
+  for (let i = 0; i < 2; i++) {
+    (vr ? ctrls[i].userData.glove : desk[i]).getWorldPosition(_pg);
+    if (_pg.distanceTo(g) < (a.kick ? 0.25 : 0.22)) { a.done = true; onData({ t: 'block', p: at }); return; }
+  }
+  camera.getWorldPosition(_pg);
+  let dmg = 0, head = false;
+  if (_pg.distanceTo(g) < HEAD_R + GLOVE_R + 0.02) { dmg = bot.L.dmg * (a.kick ? 1.6 : 1); head = true; }
+  else {
+    const hr = Math.hypot(g.x - _pg.x, g.z - _pg.z), by = _pg.y - BODY_DROP;
+    if (hr < BODY_R + GLOVE_R + 0.03 && Math.abs(g.y - by) < BODY_H / 2 + GLOVE_R) dmg = bot.L.dmg * (a.kick ? 1.2 : 0.6);
+    else if (a.kick && hr < 0.28 && g.y < by - BODY_H / 2) dmg = bot.L.dmg * 0.6;
+  }
+  if (dmg) { a.done = true; onData({ t: 'hit', damage: Math.round(dmg), head, p: at }); }
+}
+function updateBot(dt, vr) {
+  const L = bot.L, tNow = performance.now();
+  camera.getWorldPosition(_p);                                   // my head
+  let dx = _p.x - bot.pos.x, dz = _p.z - bot.pos.z;
+  const dist = Math.hypot(dx, dz) || 0.001; dx /= dist; dz /= dist;
+  bot.yaw = Math.atan2(-dx, -dz);
+  bot.stun = Math.max(0, bot.stun - dt); bot.recoil = Math.max(0, bot.recoil - dt * 4);
+  const alive = bot.hp > 0 && hp > 0;
+  if (alive && !bot.atk) {                                        // footwork: hold punching range, circle a little
+    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed - (bot.stun ? 0.8 : 0);
+    const c = Math.sin(tNow / 1700) * 0.25;
+    bot.pos.x = Math.max(-2.2, Math.min(2.2, bot.pos.x + (dx * v - dz * c) * dt));
+    bot.pos.z = Math.max(-2.2, Math.min(2.2, bot.pos.z + (dz * v + dx * c) * dt));
+  }
+  _bF.set(dx, 0, dz); _bS.set(Math.cos(bot.yaw), 0, -Math.sin(bot.yaw));
+  _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 260) * 0.015, bot.pos.z).addScaledVector(_bF, -0.1 * bot.recoil);
+  bot.guardT -= dt;                                               // guard: mostly high, sometimes low
+  if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
+  const gy = bot.low ? -0.42 : -0.1;
+  _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
+  _bg[1].copy(_bh).addScaledVector(_bF, 0.27).addScaledVector(_bS, 0.11); _bg[1].y += gy - 0.03;
+  if (alive && !bot.stun && !bot.atk) {
+    if (dist < 1.3) bot.next -= dt;
+    if (bot.next <= 0) {                                          // pick an attack; it aims at where I am NOW, so I can slip it
+      const kickIt = Math.random() < 0.25, head = !kickIt && Math.random() < 0.55;
+      const target = _p.clone();
+      if (!head) target.y -= kickIt ? (Math.random() < 0.5 ? 0.5 : 1.0) : 0.45;
+      bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, done: false };
+      bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]);
+    }
+  }
+  let kpose;
+  if (bot.atk) {
+    const a = bot.atk; a.t += dt;
+    const W = L.windup * (a.kick ? 1.2 : 1), S = a.kick ? 0.2 : 0.14, R = 0.3;
+    let from = _bg[a.hand], g = _bs;
+    if (a.kick) { from = _bfoot.copy(bot.pos).addScaledVector(_bS, a.hand ? 0.12 : -0.12); from.y = 0.1; }
+    if (a.t < W) {                                                // wind-up you can see coming
+      g.copy(from).addScaledVector(_bF, -0.18 * Math.sin(Math.PI / 2 * a.t / W));
+      if (a.kick) g.y += 0.25 * a.t / W;
+    } else if (a.t < W + S) {
+      g.lerpVectors(from, a.target, (a.t - W) / S);
+      if (!a.done && alive) botStrike(a, g, vr);
+    } else if (a.t < W + S + R) g.lerpVectors(a.target, from, (a.t - W - S) / R);
+    else { bot.atk = null; g = null; }
+    if (g) { if (a.kick) kpose = [g.x, g.y, g.z, a.hand ? 1 : -1]; else _bg[a.hand].copy(g); }
+  }
+  _botQ.setFromAxisAngle(UP, bot.yaw);
+  const q = [_botQ.x, _botQ.y, _botQ.z, _botQ.w];
+  remote.target = { h: [_bh.x, _bh.y, _bh.z, ...q], l: [_bg[0].x, _bg[0].y, _bg[0].z, ...q], r: [_bg[1].x, _bg[1].y, _bg[1].z, ...q], k: kpose };
+  remoteHp = bot.hp;
+}
+
 // ---------- desktop test mode ----------
 let yaw = 0, pitch = 0, nextHand = 0;
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; });
+let kickSide = 1;
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) { audio(); kickSide = -kickSide; startKick(kickSide); } });
 addEventListener('keyup', e => { keys[e.code] = false; });
 let guardMouse = false;
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -564,6 +695,9 @@ renderer.setAnimationLoop(() => {
   rig.updateMatrixWorld(true);
 
   // --- remote avatar ---
+  if (bot && connected) updateBot(dt, vr);
+  remote.fall = remoteHp <= 0 ? Math.min(1, (remote.fall || 0) + dt / 0.5) : 0;      // knocked down on KO
+  remote.hands[0].visible = remote.hands[1].visible = remote.bar.visible = !remote.fall;
   if (remote.target) {
     const snap = !remote.seen;
     applyPose(remote.head, remote.target.h, snap);
@@ -637,6 +771,36 @@ renderer.setAnimationLoop(() => {
     }
   }
 
+  // --- my kick ---
+  if (kick.t >= 0) {
+    kick.t += dt;
+    const u = kick.t / 0.45;
+    if (u >= 1) { kick.t = -1; kickLeg.visible = kickFoot.visible = false; }
+    else {
+      kick.pos.lerpVectors(kick.start, kick.target, Math.sin(Math.PI * u));
+      setSeg(kickLeg, kick.hip, kick.pos); kickFoot.position.copy(kick.pos);
+      kickLeg.visible = kickFoot.visible = true;
+      if (!kick.hit && u > 0.35 && u < 0.6 && connected && remote.seen && !ko) {
+        const f = kick.pos, at = [r3(f.x), r3(f.y), r3(f.z)], hd = remote.head.position, b = remote.body.position;
+        if (f.distanceTo(remote.hands[0].position) < 0.24 || f.distanceTo(remote.hands[1].position) < 0.24) {
+          kick.hit = true;                         // they caught it on a glove
+          send({ t: 'block', p: at }); spark(at, 0xffffff); thud(0.6, 2000);
+        } else {
+          let damage = 0, head = false;
+          const hr = Math.hypot(f.x - b.x, f.z - b.z);
+          if (f.distanceTo(hd) < HEAD_R + 0.11) { damage = 30; head = true; }                              // head kick
+          else if (hr < BODY_R + 0.11 && Math.abs(f.y - b.y) < BODY_H / 2 + 0.1) damage = 18;              // body kick
+          else if (hr < 0.26 && f.y < b.y - BODY_H / 2) damage = 10;                                       // leg kick
+          if (damage) {
+            kick.hit = true;
+            send({ t: 'hit', damage, head, p: at });
+            spark(at, 0xffdd33); thud(1, head ? 500 : 250); buzz(0, 0.7, 120); buzz(1, 0.7, 120);
+          }
+        }
+      }
+    }
+  }
+
   for (const s of sparks) {
     if (!s.visible) continue;
     s.userData.t += dt;
@@ -649,7 +813,8 @@ renderer.setAnimationLoop(() => {
   if (connected && now - lastSend >= 33) {
     lastSend = now;
     const li = ctrls[1].userData.hand === 'left' ? 1 : 0;       // send hands by real handedness so arms attach correctly
-    send({ t: 's', h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp });
+    const kp = kick.t >= 0 ? [r3(kick.pos.x), r3(kick.pos.y), r3(kick.pos.z), kick.side] : undefined;
+    send({ t: 's', k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp });
   }
 
   scene.background.copy(now < flashUntil ? BG_HIT : BG);
