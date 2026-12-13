@@ -12,6 +12,8 @@
   input { width: 6ch; text-align: center; }
   #code { font-size: 96px; font-weight: 800; letter-spacing: 8px; }
   #status { font-size: 22px; opacity: .85; text-align: center; max-width: 90vw; }
+  #credits { position: absolute; bottom: 10px; left: 0; right: 0; font-size: 12px; opacity: .6; text-align: center; padding: 0 12px; }
+  #credits a { color: #9cf; }
   #bar { position: fixed; top: 0; left: 0; right: 0; padding: 8px; text-align: center; background: rgba(0,0,0,.55); z-index: 5; display: none; font-size: 16px; }
 </style>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -32,12 +34,18 @@
   </div>
   <div id="code"></div>
   <div id="status"></div>
+  <div id="credits">3D models from Sketchfab, licensed CC BY 4.0:
+    <a href="https://sketchfab.com/3d-models/animated-boxer-b39f64cdde4a480f87709771130b113f">"Animated Boxer"</a> by Onilak24,
+    <a href="https://sketchfab.com/3d-models/boxing-glove-5b464201104949e09f77f2d1cf8b60c3">"Boxing Glove"</a> by incg5764,
+    <a href="https://sketchfab.com/3d-models/professional-boxing-ring-arena-5186fa82e0cc46ada580f72c1940e465">"Professional Boxing Ring Arena"</a> by Inditrion Dradnon.
+  </div>
 </div>
 <div id="bar"></div>
 
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const $ = id => document.getElementById(id);
 const HEAD_R = 0.12, GLOVE_R = 0.09, BODY_R = 0.17, BODY_H = 0.6, BODY_DROP = 0.47;
@@ -95,21 +103,22 @@ rig.add(camera);
 scene.add(rig);
 
 // floor + ring
+const procRing = new THREE.Group(); scene.add(procRing);
 const arena = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x14141a }));
-arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; scene.add(arena);
+arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; procRing.add(arena);
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 5.6), new THREE.MeshStandardMaterial({ color: 0x2f66a8, roughness: 0.9 }));
-floor.rotation.x = -Math.PI / 2; scene.add(floor);
+floor.rotation.x = -Math.PI / 2; procRing.add(floor);
 const centre = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.6, 40), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-centre.rotation.x = -Math.PI / 2; centre.position.y = 0.002; scene.add(centre);
+centre.rotation.x = -Math.PI / 2; centre.position.y = 0.002; procRing.add(centre);
 const spot = new THREE.PointLight(0xfff2dd, 30, 12); spot.position.set(0, 4, 0); scene.add(spot);
 const R = 2.5;
 const postMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
 const ropeMats = [0xdd2222, 0xffffff, 0x2244dd, 0xffffff].map(c => new THREE.MeshStandardMaterial({ color: c }));
 for (const [x, z, c] of [[R, R, 0xdd2222], [R, -R, 0xeeeeee], [-R, R, 0xeeeeee], [-R, -R, 0x2244dd]]) {
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.5), postMat);
-  post.position.set(x, 0.75, z); scene.add(post);
+  post.position.set(x, 0.75, z); procRing.add(post);
   const pad = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.0, 0.22), new THREE.MeshStandardMaterial({ color: c }));
-  pad.position.set(x * 0.97, 0.9, z * 0.97); pad.rotation.y = Math.PI / 4; scene.add(pad);
+  pad.position.set(x * 0.97, 0.9, z * 0.97); pad.rotation.y = Math.PI / 4; procRing.add(pad);
 }
 for (const [hi, h] of [0.45, 0.75, 1.05, 1.35].entries()) {
   for (let i = 0; i < 4; i++) {
@@ -118,7 +127,7 @@ for (const [hi, h] of [0.45, 0.75, 1.05, 1.35].entries()) {
     const side = new THREE.Group(); side.add(rope);
     rope.position.set(0, h, R);
     side.rotation.y = i * Math.PI / 2;
-    scene.add(side);
+    procRing.add(side);
   }
 }
 
@@ -134,8 +143,9 @@ function makeBar(w) {
 }
 
 // my gloves: VR controllers + desktop fake hands
+const gloves = [];                              // every glove group, so the downloaded model can replace the shapes
 function makeGlove(color) {                     // fist points along -Z, cuff at the back
-  const g = new THREE.Group();
+  const g = new THREE.Group(); gloves.push(g);
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.4 });
   const fist = new THREE.Mesh(new THREE.SphereGeometry(GLOVE_R, 16, 12), m); fist.scale.set(1, 0.9, 1.15);
   const thumb = new THREE.Mesh(new THREE.SphereGeometry(GLOVE_R * 0.45, 10, 8), m); thumb.position.set(0, GLOVE_R * 0.75, -0.01);
@@ -148,7 +158,7 @@ const ctrls = [0, 1].map(i => {
   const c = renderer.xr.getController(i);
   const glove = makeGlove(0x2255ff); glove.position.z = 0.05;   // sit on the fist, not the controller tip
   c.add(glove); c.userData.glove = glove;
-  c.addEventListener('connected', e => { c.userData.gp = e.data.gamepad; c.userData.hand = e.data.handedness; });
+  c.addEventListener('connected', e => { c.userData.gp = e.data.gamepad; c.userData.hand = e.data.handedness; glove.scale.x = e.data.handedness === 'left' ? -1 : 1; });
   c.addEventListener('disconnected', () => { c.userData.gp = null; });
   c.addEventListener('selectstart', () => { audio(); tryRestart(); });
   rig.add(c);
@@ -231,6 +241,122 @@ function spark(arr, color) {
 }
 remote.group.visible = false;
 scene.add(remote.group);
+
+// ---------- downloaded models (the built-in shapes stay if a file fails to load) ----------
+const loader = new GLTFLoader();
+const GLOVE_LEN = 0.27;
+const GLOVE_ROT = new THREE.Euler(-Math.PI / 2, 0, 0);   // model stands fist-up; lay it fist-forward
+const BOXER_YAW = Math.PI;                             // extra turn so the model's front matches the player's front
+const boxer = { ready: false };
+window.__dbg = { scene, camera, rig, remote, boxer, gloves };
+
+loader.load('models/boxing_glove.glb', g => {
+  const inner = g.scene;
+  const box = new THREE.Box3().setFromObject(inner), size = box.getSize(new THREE.Vector3());
+  inner.position.sub(box.getCenter(new THREE.Vector3()));
+  const fit = new THREE.Group(); fit.add(inner); fit.scale.setScalar(GLOVE_LEN / Math.max(size.x, size.y, size.z));
+  const oriented = new THREE.Group(); oriented.add(fit); oriented.rotation.copy(GLOVE_ROT);
+  for (const gl of gloves) { gl.clear(); gl.add(oriented.clone()); }
+}, undefined, () => {});
+
+loader.load('models/professional_boxing_ring_arena.glb', g => {
+  const m = g.scene; m.updateMatrixWorld(true);
+  const ropes = new THREE.Box3(), mat = new THREE.Box3();
+  m.traverse(o => { if (/^Cylinder/.test(o.name)) ropes.expandByObject(o); if (/^Box001/.test(o.name)) mat.expandByObject(o); });
+  if (ropes.isEmpty()) return;
+  const c = ropes.getCenter(new THREE.Vector3());
+  const wrap = new THREE.Group(); wrap.add(m);
+  m.position.set(-c.x, -(mat.isEmpty() ? ropes.min.y : mat.max.y), -c.z);     // ring centred, canvas at y = 0
+  wrap.scale.setScalar(5.2 / (ropes.max.x - ropes.min.x));
+  scene.add(wrap); procRing.visible = false;
+}, undefined, () => {});
+
+loader.load('models/animated_boxer.glb', g => {
+  const m = g.scene;
+  const junk = [];
+  m.traverse(o => { if (/^(Boxsack|Kette|Halterung|Plane)/.test(o.name)) junk.push(o); if (o.isSkinnedMesh) o.frustumCulled = false; });
+  for (const o of junk) o.removeFromParent();   // punching bag, chains and floor that ship with the model
+  const bone = n => { let r = null; m.traverse(o => { if (!r && o.isBone && o.name.replace(/_\d+$/, '') === n) r = o; }); return r; };
+  const B = {};
+  for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand',
+                   'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) {
+    B[n] = bone(n); if (!B[n]) return;           // unexpected skeleton: keep the built-in avatar
+  }
+  const wrap = new THREE.Group(); wrap.add(m); scene.add(wrap);
+  wrap.updateMatrixWorld(true);
+  // stand the model on y = 0 using its feet, and measure how tall its head bone is
+  const footY = Math.min(B.LeftFoot.getWorldPosition(new THREE.Vector3()).y, B.RightFoot.getWorldPosition(new THREE.Vector3()).y);
+  const hipsW = B.Hips.getWorldPosition(new THREE.Vector3());
+  m.position.set(-hipsW.x, -footY + 0.08, -hipsW.z);
+  wrap.updateMatrixWorld(true);
+  boxer.wrap = wrap; boxer.B = B;
+  boxer.headH = B.Head.getWorldPosition(new THREE.Vector3()).y;
+  boxer.headQ0 = B.Head.getWorldQuaternion(new THREE.Quaternion());
+  boxer.hipsPos0 = B.Hips.position.clone();
+  boxer.driven = Object.values(B).map(b => ({ b, q: b.quaternion.clone() }));
+  boxer.maxHeadY = 1.55;
+  B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01);   // bare hands are hidden inside the gloves
+  wrap.visible = false;
+  boxer.ready = true;
+}, undefined, () => {});
+
+// bone helpers: rotate a bone (in world space) so the direction `from` points along `to`
+const _bq = new THREE.Quaternion(), _bw = new THREE.Quaternion(), _bp = new THREE.Quaternion();
+const _ba = new THREE.Vector3(), _bb = new THREE.Vector3(), _bc = new THREE.Vector3(), _bd = new THREE.Vector3(), _be = new THREE.Vector3(), _bf = new THREE.Vector3(), _bt = new THREE.Vector3();
+function setWorldQuat(b, wq) { b.parent.getWorldQuaternion(_bp); b.quaternion.copy(_bp.invert().multiply(wq)); }
+function aimBone(b, from, to) {
+  if (from.lengthSq() < 1e-10 || to.lengthSq() < 1e-10) return;
+  _bq.setFromUnitVectors(from.normalize(), to.normalize());
+  b.getWorldQuaternion(_bw); _bw.premultiply(_bq);
+  setWorldQuat(b, _bw);
+  b.updateMatrixWorld(true);
+}
+function solveLimb(A, Bn, C, target, pole) {     // two-bone IK on real bones (shoulder-elbow-hand, hip-knee-foot)
+  A.getWorldPosition(_ba); Bn.getWorldPosition(_bb); C.getWorldPosition(_bc);
+  const la = _ba.distanceTo(_bb), lb = _bb.distanceTo(_bc);
+  _bd.subVectors(target, _ba);
+  const d = Math.max(0.01, Math.min(_bd.length(), la + lb - 0.001)); _bd.normalize();
+  const x = (la * la - lb * lb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, la * la - x * x));
+  _bf.copy(pole).addScaledVector(_bd, -pole.dot(_bd));
+  if (_bf.lengthSq() < 1e-8) _bf.set(0, -1, 0);
+  _bf.normalize();
+  _be.copy(_ba).addScaledVector(_bd, x).addScaledVector(_bf, h);         // where the elbow/knee should be
+  aimBone(A, _bt.subVectors(_bb, _ba), _be.sub(_ba));
+  Bn.getWorldPosition(_bb); C.getWorldPosition(_bc); A.getWorldPosition(_ba);
+  aimBone(Bn, _bt.subVectors(_bc, _bb), _be.subVectors(target, _bb));
+}
+const _footL = new THREE.Vector3(), _footR = new THREE.Vector3(), _yawQ = new THREE.Quaternion(), _hq = new THREE.Quaternion();
+const _wr = new THREE.Vector3();
+function wristOf(glove) { return _wr.set(0, 0, 0.1).applyQuaternion(glove.quaternion).add(glove.position); }   // hand sits in the cuff
+function poseBoxer(hd, headQuat, ryaw) {
+  const B = boxer.B, w = boxer.wrap;
+  boxer.maxHeadY = Math.max(boxer.maxHeadY, Math.min(hd.y, 2.1));        // learn the player's standing height
+  w.scale.setScalar((boxer.maxHeadY - 0.1) / boxer.headH);
+  w.rotation.y = ryaw + BOXER_YAW;
+  w.position.set(hd.x, 0, hd.z);
+  for (const d of boxer.driven) d.b.quaternion.copy(d.q);                // back to the rest pose
+  B.Hips.position.copy(boxer.hipsPos0);
+  w.updateMatrixWorld(true);
+  B.LeftFoot.getWorldPosition(_footL); B.RightFoot.getWorldPosition(_footR);   // feet stay planted here
+  // move the hips so the head bone sits just under the player's eyes (ducking bends the knees)
+  B.Head.getWorldPosition(_ba);
+  B.Hips.getWorldPosition(_bb);
+  _bb.x += hd.x - _ba.x; _bb.y += hd.y - 0.1 - _ba.y; _bb.z += hd.z - _ba.z;
+  B.Hips.parent.worldToLocal(_bb); B.Hips.position.copy(_bb);
+  B.Hips.updateMatrixWorld(true);
+  // head follows the headset
+  _yawQ.setFromAxisAngle(UP, BOXER_YAW);
+  _hq.copy(headQuat).multiply(_yawQ).multiply(boxer.headQ0);
+  setWorldQuat(B.Head, _hq); B.Head.updateMatrixWorld(true);
+  // legs: knees forward; arms: elbows down and out
+  _fwd.set(-Math.sin(ryaw), 0, -Math.cos(ryaw));
+  solveLimb(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _footL, _fwd);
+  solveLimb(B.RightUpLeg, B.RightLeg, B.RightFoot, _footR, _fwd);
+  _pole.copy(_side).multiplyScalar(-0.5); _pole.y -= 1;
+  solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(remote.hands[0]), _pole);
+  _pole.copy(_side).multiplyScalar(0.5); _pole.y -= 1;
+  solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(remote.hands[1]), _pole);
+}
 
 // ---------- networking ----------
 $('host').onclick = () => { audio(); isHost = true; $('choose').style.display = 'none'; startHost(); };
@@ -451,7 +577,13 @@ renderer.setAnimationLoop(() => {
     const hipY = Math.max(0.05, remote.body.position.y - BODY_H / 2 - 0.12);
     remote.legs[0].scale.y = remote.legs[1].scale.y = hipY;      // legs always reach the floor
     _side.set(Math.cos(ryaw), 0, -Math.sin(ryaw));               // their right-hand direction
-    for (let s = 0; s < 2; s++) {
+    const useBoxer = boxer.ready;
+    remote.head.visible = remote.body.visible = !useBoxer;
+    for (const a of remote.arms) a[0].visible = a[1].visible = !useBoxer;
+    if (useBoxer) {
+      boxer.wrap.visible = connected;
+      poseBoxer(hd, remote.head.quaternion, ryaw);
+    } else for (let s = 0; s < 2; s++) {
       const sign = s ? 1 : -1;
       _sh.set(hd.x, hd.y - 0.23, hd.z).addScaledVector(_side, sign * 0.2);
       solveArm(_sh, remote.hands[s].position, sign, remote.arms[s][0], remote.arms[s][1]);
