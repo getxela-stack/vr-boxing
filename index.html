@@ -6,21 +6,24 @@
 <title>VR MMA</title>
 <style>
   html, body { margin: 0; height: 100%; background: #07080c; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
-  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; z-index: 10;
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; z-index: 10; padding-bottom: 52px; box-sizing: border-box;
     background: radial-gradient(ellipse at 50% 30%, #4a0d0d 0%, #16070a 45%, #050507 100%); }
   button, input { font-size: 28px; padding: 14px 28px; border-radius: 10px; border: 0; }
   button { background: linear-gradient(#f04a3a, #b01818); color: #fff; cursor: pointer; font-weight: 800; letter-spacing: 2px;
     box-shadow: 0 6px 0 #6d0d0d, 0 10px 24px rgba(0,0,0,.6); min-width: 190px; }
   button:active { transform: translateY(4px); box-shadow: 0 2px 0 #6d0d0d; }
-  h1 { font-size: clamp(54px, 14vw, 130px); margin: 0; font-weight: 900; font-style: italic; letter-spacing: 4px; line-height: .9;
+  h1 { font-size: clamp(48px, 12vw, 112px); margin: 0; font-weight: 900; font-style: italic; letter-spacing: 4px; line-height: .9;
     background: linear-gradient(#ffffff 30%, #ff5a4a 75%, #8a0f0f); -webkit-background-clip: text; background-clip: text; color: transparent;
     filter: drop-shadow(0 6px 18px rgba(255,40,30,.45)); }
-  #tag { letter-spacing: 6px; font-size: 14px; opacity: .75; margin-bottom: 14px; text-align: center; }
+  #tag { letter-spacing: 6px; font-size: 14px; opacity: .75; margin-bottom: 4px; text-align: center; }
   input { width: 6ch; text-align: center; }
   button.small { font-size: 17px; padding: 10px 18px; min-width: 0; background: linear-gradient(#3b7bd0, #1f4a8c); box-shadow: 0 4px 0 #12305c; }
   button.small:active { box-shadow: 0 1px 0 #12305c; }
-  #botRow { font-size: 15px; letter-spacing: 3px; opacity: .95; text-align: center; line-height: 3; }
-  #code { font-size: 96px; font-weight: 800; letter-spacing: 8px; }
+  #botRow, #charRow { font-size: 15px; letter-spacing: 3px; opacity: .95; text-align: center; line-height: 2.7; }
+  button.pick { background: linear-gradient(#5a606c, #2c3038); box-shadow: 0 4px 0 #17191d; min-width: 92px; }
+  button.pick:active { box-shadow: 0 1px 0 #17191d; }
+  button.pick.on { background: linear-gradient(#f5bd45, #b57a12); box-shadow: 0 4px 0 #6d4a0d; color: #1a1205; }
+  #code { font-size: 80px; font-weight: 800; letter-spacing: 8px; line-height: 1; }
   #status { font-size: 22px; opacity: .85; text-align: center; max-width: 90vw; }
   #credits { position: absolute; bottom: 10px; left: 0; right: 0; font-size: 12px; opacity: .6; text-align: center; padding: 0 12px; }
   #credits a { color: #9cf; }
@@ -38,6 +41,11 @@
 <div id="menu">
   <h1>VR MMA</h1>
   <div id="tag">ONLINE CAGE FIGHTING &middot; QUEST 2</div>
+  <div id="charRow">PICK YOUR FIGHTER<br>
+    <button class="small pick" data-char="0">ED</button>
+    <button class="small pick" data-char="1">PIG</button>
+    <button class="small pick" data-char="2">MAXI</button>
+  </div>
   <div id="choose"><button id="host">HOST</button> <button id="join">JOIN</button></div>
   <div id="botRow">FIGHT A BOT<br>
     <button class="small" data-bot="0">EASY</button>
@@ -51,10 +59,12 @@
   <div id="code"></div>
   <div id="status"></div>
   <div id="credits">3D models from Sketchfab, licensed CC BY 4.0:
-    <a href="https://sketchfab.com/3d-models/animated-boxer-b39f64cdde4a480f87709771130b113f">"Animated Boxer"</a> by Onilak24,
-    <a href="https://sketchfab.com/3d-models/boxing-glove-5b464201104949e09f77f2d1cf8b60c3">"Boxing Glove"</a> by incg5764.
+    <a href="https://sketchfab.com/3d-models/mma-arena-7c6214ccd5a24a49becf1990a13e7747">"mma arena"</a> by local.yany,
+    <a href="https://sketchfab.com/3d-models/mma-ground-and-pound-25a4f48cc84a41078aa41109f02fe3a2">"MMA Ground and Pound"</a> by mortaleiros,
+    <a href="https://sketchfab.com/3d-models/6140xxxxx-remy-mma-kick-edbdc67cb6d34e1980d58c4811824595">"6140XXXXX Remy MMA Kick"</a> by Dr.Paripas Srisomboon,
+    <a href="https://sketchfab.com/3d-models/skinny-werewolf-df0eeb25fb1b4c0098f115016a52b5aa">"Skinny Werewolf"</a> by JokerLN,
+    <a href="https://sketchfab.com/3d-models/boxing-glove-5b464201104949e09f77f2d1cf8b60c3">"Boxing Glove"</a> by incg5764. Models were resized, retextured and re-rigged for the game.
   </div>
-</div>
 <div id="bar"></div>
 
 <script type="module">
@@ -63,6 +73,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const $ = id => document.getElementById(id);
 const HEAD_R = 0.12, GLOVE_R = 0.09, BODY_R = 0.17, BODY_H = 0.6, BODY_DROP = 0.47;
@@ -182,52 +193,23 @@ const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
 
-// floor + octagon cage
-const CAGE_R = 3.0, CAGE_AP = CAGE_R * Math.cos(Math.PI / 8);      // corner radius and distance to the middle of a side
+// floor + the cage: a downloaded hexagon arena on a raised platform; the canvas is at y = 0
+const CAGE_AP = 3.335, CAGE_R = CAGE_AP / Math.cos(Math.PI / 6), PLAT = 0.63;   // distance to the middle of a side, corner radius, platform height
 const arena = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x101014 }));
-arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; arena.receiveShadow = true; scene.add(arena);
+arena.rotation.x = -Math.PI / 2; arena.position.y = -PLAT - 0.01; arena.receiveShadow = true; scene.add(arena);
+const cageFallback = new THREE.Group(); scene.add(cageFallback);              // a plain canvas, shown until (or unless) the arena model arrives
 {
-  const c = document.createElement('canvas'); c.width = c.height = 2048;
-  const g = c.getContext('2d'); g.scale(2, 2);
-  const grd = g.createRadialGradient(512, 512, 60, 512, 512, 520);          // pool of light in the middle of the canvas
-  grd.addColorStop(0, '#565a64'); grd.addColorStop(0.6, '#34373e'); grd.addColorStop(1, '#1f2126');
-  g.fillStyle = grd; g.fillRect(0, 0, 1024, 1024);
-  for (let i = 0; i < 9000; i++) {                                           // canvas grain and scuffs
-    g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
-    g.fillRect(Math.random() * 1024, Math.random() * 1024, 1 + Math.random() * 3, 1 + Math.random() * 3);
-  }
-  g.save(); g.translate(512, 512); g.fillStyle = 'rgba(255,255,255,0.55)'; g.font = 'bold 46px sans-serif'; g.textAlign = 'center';
-  for (let k = 0; k < 4; k++) { g.rotate(Math.PI / 2); g.fillText(k % 2 ? 'FIGHT NIGHT' : 'VR MMA', 0, -300); }
-  g.restore();
-  const oct = (r, w, col) => {
-    g.beginPath();
-    for (let k = 0; k < 8; k++) g[k ? 'lineTo' : 'moveTo'](512 + r * Math.cos(k * Math.PI / 4), 512 + r * Math.sin(k * Math.PI / 4));
-    g.closePath(); g.lineWidth = w; g.strokeStyle = col; g.stroke();
-  };
-  oct(498, 26, '#b01818'); oct(400, 6, '#ffffff');
-  g.beginPath(); g.arc(512, 512, 110, 0, 6.3); g.lineWidth = 6; g.strokeStyle = '#ffffff'; g.stroke();
-  g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('VR MMA', 512, 534);
-  const mat = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R, 8), new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 0.95 }));
-  mat.material.map.colorSpace = THREE.SRGBColorSpace; mat.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  mat.rotation.x = -Math.PI / 2; mat.receiveShadow = true; scene.add(mat);
-
+  const mat = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R + 0.5, 6), new THREE.MeshStandardMaterial({ color: 0x4a4d55, roughness: 0.95 }));
+  mat.rotation.x = -Math.PI / 2; mat.receiveShadow = true; cageFallback.add(mat);
   const f = document.createElement('canvas'); f.width = f.height = 64;        // chain-link pattern
   const fg = f.getContext('2d'); fg.strokeStyle = '#6a6f78'; fg.lineWidth = 4;
   fg.beginPath(); fg.moveTo(0, 0); fg.lineTo(64, 64); fg.moveTo(64, 0); fg.lineTo(0, 64); fg.stroke();
-  const link = new THREE.CanvasTexture(f); link.wrapS = link.wrapT = THREE.RepeatWrapping; link.repeat.set(22, 17);
+  const link = new THREE.CanvasTexture(f); link.wrapS = link.wrapT = THREE.RepeatWrapping; link.repeat.set(36, 17);
   const fenceMat = new THREE.MeshBasicMaterial({ map: link, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 });
-  const side = 2 * CAGE_R * Math.sin(Math.PI / 8), H = 1.8;
-  for (let k = 0; k < 8; k++) {
-    const a = k * Math.PI / 4, m = a + Math.PI / 8;
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, H + 0.1, 10), k % 4 === 0 ? new THREE.MeshStandardMaterial({ color: k ? 0x1a3fb0 : 0xb01818 }) : padMat);
-    post.position.set(CAGE_R * Math.cos(a), (H + 0.1) / 2, CAGE_R * Math.sin(a)); scene.add(post);
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(side, H), fenceMat);
-    panel.position.set(CAGE_AP * Math.cos(m), H / 2, CAGE_AP * Math.sin(m)); panel.lookAt(0, H / 2, 0); scene.add(panel);
-    for (const y of [H, 0.06]) {                                              // padded top rail and bottom rail
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(side, 0.12, 0.12), padMat);
-      rail.position.set(CAGE_AP * Math.cos(m), y, CAGE_AP * Math.sin(m)); rail.lookAt(0, y, 0); scene.add(rail);
-    }
+  for (let k = 0; k < 6; k++) {                                               // six flat chain-link panels: the model's own wire mesh is 740,000 triangles, far too much for a headset
+    const m = (k + 0.5) * Math.PI / 3, H = 1.74;
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(CAGE_R, H), fenceMat);
+    panel.position.set((CAGE_AP - 0.01) * Math.cos(m), H / 2 + 0.01, (CAGE_AP - 0.01) * Math.sin(m)); panel.lookAt(0, H / 2 + 0.01, 0); scene.add(panel);
   }
 }
 
@@ -245,7 +227,7 @@ const scoreCtx = scoreCv.getContext('2d'), scoreTex = new THREE.CanvasTexture(sc
 {
   const R0 = 5.4, TIER = 1.15, RISE = 0.42, ROWS = 7, R1 = R0 + ROWS * TIER, TOP = 0.5 + ROWS * RISE;
   // stepped concrete tiers, a back wall and a roof
-  const prof = [new THREE.Vector2(R0, 0), new THREE.Vector2(R0, 0.5)];
+  const prof = [new THREE.Vector2(R0, -PLAT - 0.02), new THREE.Vector2(R0, 0.5)];
   for (let i = 0; i < ROWS; i++) { prof.push(new THREE.Vector2(R0 + (i + 1) * TIER, 0.5 + i * RISE)); prof.push(new THREE.Vector2(R0 + (i + 1) * TIER, 0.5 + (i + 1) * RISE)); }
   scene.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshLambertMaterial({ color: 0x15161c, side: THREE.DoubleSide, flatShading: true })));
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(R1, R1, 9, 48, 1, true), new THREE.MeshBasicMaterial({ color: 0x07080b, side: THREE.BackSide }));
@@ -346,8 +328,8 @@ function drawScore() {                           // the big screens: both fighte
   g.fillStyle = '#b01818'; g.fillRect(0, 0, 512, 38);
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#ffffff'; g.font = 'italic 900 27px sans-serif'; g.fillText('VR MMA  ·  FIGHT NIGHT', 256, 28);
   g.font = '900 34px sans-serif';
-  g.textAlign = 'left'; g.fillStyle = '#6ea8ff'; g.fillText('YOU', 26, 84);
-  g.textAlign = 'right'; g.fillStyle = '#ff6a5e'; g.fillText(bot ? bot.L.name + ' BOT' : 'OPPONENT', 486, 84);
+  g.textAlign = 'left'; g.fillStyle = '#6ea8ff'; g.fillText(CHARS[myChar].name, 26, 84);
+  g.textAlign = 'right'; g.fillStyle = '#ff6a5e'; g.fillText((CHARS[boxer.char] ? CHARS[boxer.char].name : 'OPPONENT') + (bot ? ' (BOT)' : ''), 486, 84);
   const bar = (x, v, colr, flip) => {
     const f = Math.max(0, Math.min(100, v)) / 100;
     g.fillStyle = '#2a0c0c'; g.fillRect(x, 98, 210, 20); g.fillStyle = colr; g.fillRect(flip ? x + 210 * (1 - f) : x, 98, 210 * f, 20);
@@ -376,7 +358,7 @@ function updateArena(dt, now) {
   }
   if (now - scoreAt > 500) {
     scoreAt = now;
-    const k = boardText + '|' + Math.round(hp) + '|' + Math.round(remoteHp) + '|' + (koAt ? 1 : 0);
+    const k = boardText + '|' + Math.round(hp) + '|' + Math.round(remoteHp) + '|' + (koAt ? 1 : 0) + '|' + myChar + boxer.char;
     if (k !== scoreKey) { scoreKey = k; drawScore(); }
   }
 }
@@ -388,7 +370,10 @@ function setQuality(q) {
   for (const m of crowdMeshes) m.count = q >= 1 ? m.userData.full : Math.floor(m.userData.full / 2);   // 0: half the crowd, no light show
   for (const b of beams) b.visible = q >= 1;
 }
-function clampCage(v, r) { const d = Math.hypot(v.x, v.z); if (d > r) { v.x *= r / d; v.z *= r / d; } }
+const HEX_N = [0, 1, 2, 3, 4, 5].map(k => [Math.cos((k + 0.5) * Math.PI / 3), Math.sin((k + 0.5) * Math.PI / 3)]);
+function clampCage(v, a) {                       // keep a point inside the hexagon; `a` is how close it may get to the middle of a side
+  for (let pass = 0; pass < 2; pass++) for (const n of HEX_N) { const d = v.x * n[0] + v.z * n[1] - a; if (d > 0) { v.x -= d * n[0]; v.z -= d * n[1]; } }
+}
 
 // health bar helper: framed, always drawn on top, colour runs green -> red as it empties
 function makeBar(w, h, fixed) {
@@ -454,6 +439,16 @@ const vgCv = document.createElement('canvas'); vgCv.width = vgCv.height = 256;
 }
 const vignette = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(vgCv), transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false, opacity: 0 }));
 vignette.position.set(0, 0, -0.35); vignette.renderOrder = 997; vignette.visible = false; camera.add(vignette);
+// black vignette that narrows the view while the camera is being moved for me (going to the ground), and the get-up meter
+const tnCv = document.createElement('canvas'); tnCv.width = tnCv.height = 256;
+{
+  const g = tnCv.getContext('2d'), grd = g.createRadialGradient(128, 128, 48, 128, 128, 132);
+  grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(0.5, 'rgba(0,0,0,0.8)'); grd.addColorStop(1, 'rgba(0,0,0,1)');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+}
+const tunnel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(tnCv), transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false, opacity: 0 }));
+tunnel.position.set(0, 0, -0.34); tunnel.renderOrder = 993; tunnel.visible = false; camera.add(tunnel);
+const escBar = makeBar(0.3, 0.012, 0x4aa3ff); escBar.position.set(0, -0.347, -0.8); escBar.visible = false; camera.add(escBar);
 // soft shadow under the opponent
 const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
 {
@@ -661,11 +656,26 @@ function updateBlood(dt) {
 
 // ---------- downloaded models (the built-in shapes stay if a file fails to load) ----------
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+loader.load('models/arena.glb', g => {
+  const aniso = renderer.capabilities.getMaxAnisotropy();
+  g.scene.traverse(o => { if (o.isMesh) { o.receiveShadow = true; if (o.material.map) o.material.map.anisotropy = aniso; } });
+  scene.add(g.scene); cageFallback.visible = false;
+}, undefined, () => {});
 const GLOVE_LEN = 0.23;
 const GLOVE_ROT = new THREE.Euler(-Math.PI / 2, 0, 0);   // model stands fist-up; lay it fist-forward
 const BOXER_YAW = Math.PI;                             // extra turn so the model's front matches the player's front
-const boxer = { ready: false }, me = { ready: false };   // the opponent's body, and my own (seen in first person)
-window.__dbg = { scene, camera, rig, remote, boxer, me, gloves, renderer, key };
+const boxer = { ready: false, char: -1 }, me = { ready: false, char: -1 };   // the opponent's body, and my own (seen in first person)
+const ref = { ready: false };                          // the referee
+// the three fighters you can pick. `eye` places the face marks on a model that has no eye bones: [half the gap, up, forward] from the head bone
+const CHARS = [
+  { name: 'ED', file: 'models/fighter_mma.glb' },
+  { name: 'PIG', file: 'models/fighter_remy.glb' },
+  { name: 'MAXI', file: 'models/fighter_wolf.glb', eye: [0.03, 0.075, 0.1] },
+];
+let myChar = 0, remoteChar = -1;
+try { myChar = Math.max(0, Math.min(CHARS.length - 1, parseInt(localStorage.getItem('mmaChar') || '0', 10) || 0)); } catch (e) {}
+window.__dbg = { scene, camera, rig, remote, boxer, me, ref, gloves, renderer, key };
 
 loader.load('models/boxing_glove.glb', g => {
   const inner = g.scene;
@@ -688,10 +698,16 @@ loader.load('models/boxing_glove.glb', g => {
 }, undefined, () => {});
 
 const skinMats = [], faceMarks = [];
-function onFighterReady() {                      // cuts and bruises that show up on his face as the damage adds up
+function buildFaceMarks() {                      // cuts and bruises that show up on his face as the damage adds up
   const F = boxer, u = F.headH / 1.5;
-  if (!F.eyes[0] || !F.eyes[1]) return;
-  const eL = F.eyes[0].getWorldPosition(new THREE.Vector3()), eR = F.eyes[1].getWorldPosition(new THREE.Vector3()), mid = eL.clone().add(eR).multiplyScalar(0.5);
+  faceMarks.length = 0;
+  let eL, eR;
+  if (F.eyes[0] && F.eyes[1]) { eL = F.eyes[0].getWorldPosition(new THREE.Vector3()); eR = F.eyes[1].getWorldPosition(new THREE.Vector3()); }
+  else {                                         // no eye bones on this model: place the eyes from the head bone
+    const hb = F.B.Head.getWorldPosition(new THREE.Vector3()), e = (CHARS[F.char] && CHARS[F.char].eye) || [0.032, 0.085, 0.09];
+    eL = new THREE.Vector3(hb.x + e[0], hb.y + e[1], hb.z + e[2]); eR = new THREE.Vector3(hb.x - e[0], hb.y + e[1], hb.z + e[2]);
+  }
+  const mid = eL.clone().add(eR).multiplyScalar(0.5);
   const meshes = []; F.wrap.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
   const rc = new THREE.Raycaster(), back = new THREE.Vector3(0, 0, -1);
   const tex = draw => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.lineCap = 'round'; draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
@@ -712,7 +728,9 @@ function onFighterReady() {                      // cuts and bruises that show u
 const FACE_AT = [80, 60, 42, 25];
 const BONES = ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand',
                'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
-function rigFighter(F, m, isMe) {
+function rigFighter(F, m, opts = {}) {
+  const isMe = !!opts.isMe;
+  if (F.wrap) { F.wrap.removeFromParent(); F.ready = false; }                 // a different fighter was picked: the old body goes
   m.traverse(o => { if (o.isSkinnedMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; } });
   const bone = n => { let r = null; m.traverse(o => { if (!r && o.isBone && o.name.replace(/_\d+$/, '') === n) r = o; }); return r; };
   const B = {};
@@ -724,38 +742,57 @@ function rigFighter(F, m, isMe) {
   const hipsW = B.Hips.getWorldPosition(new THREE.Vector3());
   m.position.set(-hipsW.x, -footY + 0.08, -hipsW.z);
   wrap.updateMatrixWorld(true);
+  const wq = b => b.getWorldQuaternion(new THREE.Quaternion()), wp = b => b.getWorldPosition(new THREE.Vector3());
   F.wrap = wrap; F.B = B; F.isMe = isMe;
-  F.headH = B.Head.getWorldPosition(new THREE.Vector3()).y;
-  F.headQ0 = B.Head.getWorldQuaternion(new THREE.Quaternion());
+  F.headH = wp(B.Head).y;
+  F.headQ0 = wq(B.Head); F.hipsQ0 = wq(B.Hips);
   F.hipsPos0 = B.Hips.position.clone();
   F.driven = Object.values(B).map(b => ({ b, q: b.quaternion.clone() }));
   F.maxHeadY = 1.55;
   F.spineBones = ['Spine', 'Spine1', 'Spine2'].map(bone).filter(Boolean);
-  F.neck = bone('Neck');
+  F.spineQ0 = F.spineBones.map(wq);
+  F.neck = bone('Neck'); F.neckQ0 = F.neck ? wq(F.neck) : null;
   F.eyes = [bone('LeftEye'), bone('RightEye')];
+  F.toes = [bone('LeftToeBase'), bone('RightToeBase')];
+  F.legLen = wp(B.LeftUpLeg).distanceTo(wp(B.LeftLeg)) + wp(B.LeftLeg).distanceTo(wp(B.LeftFoot));
   for (const b of [...F.spineBones, F.neck]) if (b) F.driven.push({ b, q: b.quaternion.clone() });
   F.bodyYaw = null; F.anchor = new THREE.Vector3(); F.anchorInit = false; F.fallRoll = 0;
   F.steps = [0, 1].map(() => ({ p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), t: -1, init: false }));
   F.lastStep = 1;
-  F.flinch = isMe ? { t: 9, dur: 0.45, dir: new THREE.Vector3(0, 0, 1), head: true, pow: 0 } : flinchS;
-  B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01);     // bare hands are hidden inside the gloves
-  F.neckLen = F.neck ? F.neck.getWorldPosition(new THREE.Vector3()).distanceTo(B.Head.getWorldPosition(new THREE.Vector3())) : 0;
+  F.flinch = isMe || opts.ref ? { t: 9, dur: 0.45, dir: new THREE.Vector3(0, 0, 1), head: true, pow: 0 } : flinchS;
+  if (!opts.ref) { B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01); }   // bare hands are hidden inside the gloves
+  F.neckLen = F.neck ? wp(F.neck).distanceTo(wp(B.Head)) : 0;
   if (isMe) (F.neck || B.Head).scale.setScalar(0.001);                      // my own head would block my eyes: it folds into the collar
-  m.traverse(o => { if (o.isSkinnedMesh && o.material && o.material.map && !skinMats.includes(o.material)) { o.material.userData.r0 = o.material.roughness; skinMats.push(o.material); } });
+  if (!opts.ref) m.traverse(o => { if (o.isSkinnedMesh && o.material && o.material.map && !skinMats.includes(o.material)) { o.material.userData.r0 = o.material.roughness; skinMats.push(o.material); } });
   wrap.visible = false;
   F.ready = true;
 }
-loader.load('models/animated_boxer.glb', g => {
-  const m = g.scene;
-  const junk = [];
-  m.traverse(o => { if (/^(Boxsack|Kette|Halterung|Plane)/.test(o.name)) junk.push(o); });
-  for (const o of junk) o.removeFromParent();   // punching bag, chains and floor that ship with the model
-  let mine = null;
-  try { mine = cloneSkinned(m); } catch (e) {}
-  rigFighter(boxer, m, false);
-  if (boxer.ready && mine) rigFighter(me, mine, true);
-  if (boxer.ready && typeof onFighterReady === 'function') onFighterReady();
-}, undefined, () => {});
+const charTpl = CHARS.map(() => null);
+function applyChars() {                          // (re)build whichever bodies are waiting for their model
+  if (me.char !== myChar && charTpl[myChar]) { me.char = myChar; rigFighter(me, cloneSkinned(charTpl[myChar]), { isMe: true }); }
+  const rc = remoteChar < 0 ? (myChar + 1) % CHARS.length : remoteChar;
+  if (boxer.char !== rc && charTpl[rc]) { boxer.char = rc; rigFighter(boxer, cloneSkinned(charTpl[rc])); if (boxer.ready) buildFaceMarks(); }
+  if (!ref.ready && !ref.tried && charTpl[1]) {  // the referee: the same man as PIG, in black
+    ref.tried = true;
+    const m = cloneSkinned(charTpl[1]);
+    m.traverse(o => {
+      if (!o.isSkinnedMesh) return;
+      o.material = o.material.clone();
+      if (/Top|Bottom|Shoes/.test(o.material.name)) o.material.color.set(/Shoes/.test(o.material.name) ? 0x30303a : 0x16161b);
+    });
+    rigFighter(ref, m, { ref: true });
+  }
+}
+CHARS.forEach((c, i) => loader.load(c.file, g => { charTpl[i] = g.scene; applyChars(); }, undefined, () => {}));
+for (const b of document.querySelectorAll('[data-char]')) {
+  b.classList.toggle('on', +b.dataset.char === myChar);
+  b.onclick = () => {
+    myChar = +b.dataset.char;
+    try { localStorage.setItem('mmaChar', String(myChar)); } catch (e) {}
+    for (const o of document.querySelectorAll('[data-char]')) o.classList.toggle('on', o === b);
+    applyChars();
+  };
+}
 
 // bone helpers: rotate a bone (in world space) so the direction `from` points along `to`
 const _bq = new THREE.Quaternion(), _bw = new THREE.Quaternion(), _bp = new THREE.Quaternion();
@@ -989,7 +1026,7 @@ function setupConn(c) {
 }
 
 let vrButtonAdded = false;
-const HELP = 'VR: punch, block with your gloves, squeeze GRIP to kick (hand height sets kick height; in close it is a knee), thumbstick moves.  3 rounds.  Desktop: click = punch, F = kick, right mouse / Space = guard, WASD = move';
+const HELP = 'VR: punch, block with your gloves, squeeze one GRIP to kick, squeeze BOTH grips up close to shoot a takedown (drop both hands to stuff theirs). Left stick walks, right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move';
 function onConnected() { enterFight('Connected — press ENTER VR.  ' + HELP); }
 function enterFight(text) {
   connected = true;
@@ -1010,6 +1047,7 @@ function onData(d) {
   const now = performance.now();
   if (d.t === 's') {
     remote.target = d;
+    if (!bot && Number.isInteger(d.c) && d.c >= 0 && d.c < CHARS.length && d.c !== remoteChar) { remoteChar = d.c; applyChars(); }
     if (!isHost && typeof d.el === 'number' && Math.abs((now - fightStart) - d.el) > 300) fightStart = now - d.el;
     if (now > ignoreHpUntil && typeof d.hp === 'number') remoteHp = d.hp;
   } else if (d.t === 'hit') {
@@ -1030,12 +1068,25 @@ function onData(d) {
     spark(d.p, 0xffffff);
   } else if (d.t === 'restart') {
     reset();
+  } else if (d.t === 'td') {                     // they are shooting for my legs: I have a moment to sprawl
+    const a = Array.isArray(d.a) && d.a.length >= 4 ? d.a.slice(0, 4).map(Number) : null;
+    if (!a || !a.every(Number.isFinite) || !GROUND || gnd.on || gnd.incoming || koAt || resting || hp <= 0) { send({ t: 'tdr', ok: false }); return; }
+    gnd.incoming = { at: now, a };
+    card('SPRAWL!', renderer.xr.isPresenting ? 'DROP BOTH HANDS' : 'HOLD C', null, 0.6); buzz(0, 0.6, 120); buzz(1, 0.6, 120);
+  } else if (d.t === 'tdr') {                    // the answer to my takedown attempt
+    if (!gnd.pending) return;
+    const a = gnd.pending.a; gnd.pending = null;
+    if (d.ok) startGround('top', a); else stuffed(true);
+  } else if (d.t === 'up') {
+    standUp();
   }
 }
 
 function reset() {
   hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false; remote.fall = 0; clearBlood();
-  if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; }
+  if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; bot.shot = 0; bot.tdAt = 0; }
+  if (gnd.on) standUp();
+  gnd.pending = gnd.incoming = null; gnd.cool = 0; ref.act = '';
   ignoreHpUntil = performance.now() + 500;      // ignore stale hp packets still in flight
   fightStart = performance.now() + 3500;         // a few seconds to square up before the first bell
   lastPhase = ''; resting = true; stamina = 100; vig = 0;
@@ -1066,7 +1117,7 @@ kickLeg.visible = kickFoot.visible = false; scene.add(kickLeg, kickFoot);
 const _kv = new THREE.Vector3();
 function startKick(side, height) {               // foot swings from the floor to a point 1.15 m in front of you
   const now = performance.now();
-  if (!connected || koAt || kick.t >= 0 || now - kick.last < 900) return;
+  if (!connected || koAt || gnd.on || kick.t >= 0 || now - kick.last < 900) return;
   camera.getWorldPosition(_p); camera.getWorldDirection(_fwd);
   const lookY = _fwd.y; _fwd.y = 0;
   if (_fwd.lengthSq() < 1e-6) return;
@@ -1080,34 +1131,53 @@ function startKick(side, height) {               // foot swings from the floor t
   kick.side = side; kick.t = 0; kick.hit = false; kick.last = now;
   kick.power = 0.55 + 0.45 * stamina / 100; stamina = Math.max(0, stamina - 15); staminaAt = now;
 }
-for (const c of ctrls) c.addEventListener('squeezestart', () => {
-  audio(); c.userData.glove.getWorldPosition(_kv);
-  startKick(c.userData.hand === 'left' ? -1 : 1, _kv.y);
-});
+for (const c of ctrls) {
+  c.addEventListener('squeezestart', () => {
+    audio();
+    const now = performance.now(), o = ctrls[c === ctrls[0] ? 1 : 0];
+    c.userData.sq = true; c.userData.sqAt = now;
+    if (gnd.on) return;                          // on the ground the grips are for getting back up
+    if (o.userData.sq && now - o.userData.sqAt < 350 && tryTakedown()) {      // both grips together, up close: shoot for the legs
+      if (kick.t >= 0 && !kick.hit) { kick.t = -1; kickLeg.visible = kickFoot.visible = false; stamina = Math.min(100, stamina + 15); }   // the first grip had started a kick: call it off
+      return;
+    }
+    c.userData.glove.getWorldPosition(_kv);
+    startKick(c.userData.hand === 'left' ? -1 : 1, _kv.y);
+  });
+  c.addEventListener('squeezeend', () => { c.userData.sq = false; });
+}
 
 // ---------- bot opponent (plays the "other player" locally, no network) ----------
 let bot = null;
 const BOT_LEVELS = [
-  { name: 'EASY',   windup: 0.55, gap: [2.2, 3.6], dmg: 7,  speed: 0.6, combo: 0.15, dodge: 0.1 },
-  { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9, combo: 0.4, dodge: 0.3 },
-  { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2, combo: 0.65, dodge: 0.55 },
+  { name: 'EASY',   windup: 0.55, gap: [2.2, 3.6], dmg: 7,  speed: 0.6, combo: 0.15, dodge: 0.1, td: 0.07, stuff: 0.15, esc: 9, cover: 0.3 },   // td: how often he shoots, stuff: how often he stops mine, esc: seconds to get out from under me, cover: how many of my ground punches he smothers
+  { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9, combo: 0.4, dodge: 0.3, td: 0.12, stuff: 0.35, esc: 6.5, cover: 0.5 },
+  { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2, combo: 0.65, dodge: 0.55, td: 0.18, stuff: 0.55, esc: 4.5, cover: 0.7 },
 ];
 function startBot(level) {
   audio();
-  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2 };
+  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0 };
   isHost = true;
+  remoteChar = (myChar + 1 + Math.floor(Math.random() * (CHARS.length - 1))) % CHARS.length; applyChars();   // the bot is never the fighter I picked
   enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
 }
 window.__dbg.skip = s => { fightStart -= s * 1000; };
 window.__dbg.look =(y, p) => { yaw = y; pitch = p; };
 window.__dbg.setQuality = q => setQuality(q);
 window.__dbg.hurt = v => { if (bot) bot.hp = v; };
+window.__dbg.td = () => tryTakedown();
+window.__dbg.bot = () => bot;
+window.__dbg.shoot = () => { if (bot) { bot.shot = 0.001; } };
+window.__dbg.up = () => standUp();
+window.__dbg.key = (c, on) => { keys[c] = !!on; };
 window.__dbg.hit = (dmg, head) => { camera.getWorldPosition(_p); onData({ t: 'hit', damage: dmg, head: !!head, p: [_p.x, _p.y - 0.05, _p.z - 0.1] }); };
 window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, quality, stats, faceMarks: faceMarks.length, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
 for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
 function botReceive(msg) {                        // what the bot does with the messages I would send a human
+  if (msg.t === 'td') { bot.tdAt = performance.now() + 420; return; }      // he needs a moment to react to my shot
   if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
   bot.hp = Math.max(0, bot.hp - msg.damage);
+  if (gnd.on) gnd.botEsc -= 0.5;                                 // every clean shot keeps him down a little longer
   const big = msg.damage >= 22;                                  // a heavy shot leaves him rocked
   bot.stun = big ? 0.9 : 0.3; bot.recoil = big ? 1.6 : 1;
   if (bot.atk && bot.atk.t < bot.L.windup) bot.atk = null;     // a clean hit interrupts a punch he was loading
@@ -1141,6 +1211,17 @@ function updateBot(dt, vr) {
   bot.yaw = Math.atan2(-dx, -dz);
   bot.stun = Math.max(0, bot.stun - dt); bot.recoil = Math.max(0, bot.recoil - dt * 4);
   const alive = bot.hp > 0 && hp > 0 && !resting && !koAt;
+  if (bot.shot) {                                                 // shooting for my legs: he changes level, then drives in
+    bot.shot += dt;
+    if (bot.shot > 0.6) {
+      bot.shot = 0;
+      if (alive && dist < 1.7 && !gnd.on) {
+        if (sprawling(vr)) { stuffed(false); bot.stun = 1.4; bot.next = 2; }
+        else startGround('bot', [bot.pos.x, bot.pos.z, dx, dz]);
+      }
+    }
+  }
+  const sh = bot.shot ? Math.min(1, bot.shot / 0.3) : 0;
   if (alive && !bot.atk) {                                        // footwork: hold punching range, circle a little
     const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) - (bot.stun ? 0.8 : 0);   // hurt: slower on his feet
     const c = Math.sin(tNow / 1700) * 0.25;
@@ -1165,19 +1246,23 @@ function updateBot(dt, vr) {
     }
   }
   const se = bot.slip ? Math.sin(Math.PI * bot.slip.t / bot.slip.dur) : 0, sx = bot.slip ? bot.slip.x * se : 0;
-  _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 230) * 0.022 - lean * 0.05 - (bot.slip ? bot.slip.y * se : 0), bot.pos.z)
-     .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
+  _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 230) * 0.022 - lean * 0.05 - (bot.slip ? bot.slip.y * se : 0) - 0.5 * sh, bot.pos.z)
+     .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1 + 0.2 * sh).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
   bot.guardT -= dt;                                               // guard: mostly high, sometimes low
   if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
-  const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0);        // hurt: the hands start to drop
+  const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0) - 0.3 * sh;   // hurt: the hands start to drop
   _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
   _bg[1].copy(_bh).addScaledVector(_bF, 0.27).addScaledVector(_bS, 0.11); _bg[1].y += gy - 0.03;
   for (let i = 0; i < 2; i++) {                                   // hands are never still; fists point up in the guard
     _bg[i].y += Math.sin(tNow / 310 + i * 2.1) * 0.014; _bg[i].addScaledVector(_bS, Math.cos(tNow / 420 + i * 1.3) * 0.012);
     _gq[i].setFromAxisAngle(UP, bot.yaw).multiply(_guardTilt);
   }
-  if (alive && !bot.stun && !bot.atk) {
+  if (alive && !bot.stun && !bot.atk && !bot.shot) {
     if (dist < 1.3) bot.next -= dt;
+    if (bot.next <= 0 && GROUND && boxer.ready && tNow > gnd.cool && dist < 1.25 && Math.random() < L.td) {   // sometimes he shoots a takedown instead
+      bot.shot = 0.001; bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]) + 1;
+      card('SPRAWL!', vr ? 'DROP BOTH HANDS' : 'HOLD C', null, 0.6); buzz(0, 0.6, 120); buzz(1, 0.6, 120);
+    }
     if (bot.next <= 0) {                                          // pick an attack; it aims at where I am NOW, so I can slip it
       const kickIt = Math.random() < 0.25, head = !kickIt && Math.random() < 0.55;
       const target = _p.clone();
@@ -1230,7 +1315,7 @@ function updateBot(dt, vr) {
 let yaw = 0, pitch = 0, nextHand = 0;
 const keys = {};
 let kickSide = 1;
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) { audio(); kickSide = -kickSide; startKick(kickSide); } });
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) { audio(); kickSide = -kickSide; startKick(kickSide); } if (e.code === 'KeyT' && !e.repeat) { audio(); tryTakedown(); } });
 addEventListener('keyup', e => { keys[e.code] = false; });
 let guardMouse = false;
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -1296,6 +1381,317 @@ function applyPose(obj, a, snap, k) {
   else { obj.position.lerp(_v, k); obj.quaternion.slerp(_q, k); }
 }
 
+// ---------- takedowns and the ground game ----------
+// One baked two-fighter clip (the takedown, then ground and pound) drives both bodies. A player keeps their own head and
+// hands; a bot plays the whole clip. "top" is whoever shot the takedown, "bot" (bottom) is whoever was taken down.
+let GROUND = null;
+fetch('models/ground.json').then(r => r.json()).then(g => {
+  if (!g || !g.roles || !(g.n > 10)) return;
+  g.P = { top: Int16Array.from(g.roles.top.p), bot: Int16Array.from(g.roles.bot.p) };   // joint positions, mm
+  g.Q = { top: Int16Array.from(g.roles.top.q), bot: Int16Array.from(g.roles.bot.q) };   // trunk rotations, x 10000
+  const len = (P, a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]) / 1000;
+  g.leg = { top: len(g.P.top, 8, 9) + len(g.P.top, 9, 10), bot: len(g.P.bot, 8, 9) + len(g.P.bot, 9, 10) };
+  delete g.roles; GROUND = g;
+}).catch(() => {});
+// joints in the clip: 0 hips, 1 head, 2-4 left shoulder/elbow/wrist, 5-7 right, 8-11 left hip/knee/ankle/toe, 12-15 right; rotations: hips, chest, neck, head
+const G_REF = 2.6;                               // clip time at which a player's body settles and the camera lets go
+const G_S = 0.93;                                // the clip's fighters are a little bigger than ours
+const G_PITCH = { top: -1.0, bot: 0.96 };        // how far the world is tipped so the other fighter is in front of you, not at your feet or over your head
+const TD_RANGE = 1.35;
+const gnd = { on: false, role: 'top', t: 0, k: 1, ease: 0, pitch: 0, yaw0: 0, psi: 0, fixed: false, since: 0, esc: 0, botEsc: 0, cool: 0, blinkAt: -1e9, pending: null, incoming: null,
+  yaw1: 0, anchor: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), offTop: new THREE.Vector3(), offBot: new THREE.Vector3() };
+const gP = Array.from({ length: 16 }, () => new THREE.Vector3()), gQ = [0, 1, 2, 3].map(() => new THREE.Quaternion());
+const _seqQ = new THREE.Quaternion(), _gs = new THREE.Vector3(), _gu = new THREE.Vector3(), _gl = new THREE.Vector3(), _gf = new THREE.Vector3(), _gc = new THREE.Vector3(), _gEye = new THREE.Vector3();
+const _gq2 = new THREE.Quaternion(), _tiltQ = new THREE.Quaternion(), _gAxis = new THREE.Vector3(), _fistZ = new THREE.Vector3(0, 0, -1), _spotT = new THREE.Vector3(), _spotB = new THREE.Vector3();
+const smooth = (a, b, x) => { const u = Math.max(0, Math.min(1, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+window.__dbg.gnd = gnd;
+const spyCam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.05, 100); let spyOn = false;   // test view from outside the fighters
+window.__dbg.spy = (x, y, z, tx, ty, tz) => { spyOn = x !== undefined; if (spyOn) { spyCam.aspect = innerWidth / innerHeight; spyCam.updateProjectionMatrix(); spyCam.position.set(x, y, z); spyCam.lookAt(tx, ty, tz); } };
+
+function gSample(role, t) {                      // one fighter's joints (world positions) and trunk rotations (world) at clip time t -> gP, gQ
+  const G = GROUND, f = Math.max(0, Math.min(G.n - 1.001, t * G.fps)), i = Math.floor(f), u = f - i, v = 1 - u;
+  const P = G.P[role], Qs = G.Q[role], T = G.P.top, a = i * 48, b = a + 48, sc = 0.001 * G_S;
+  const rz = (T[a + 2] * v + T[b + 2] * u) * sc * (1 - gnd.k);               // the drive across the cage is shortened so it ends inside the fence
+  const off = role === 'top' ? gnd.offTop : gnd.offBot;
+  _seqQ.setFromAxisAngle(UP, gnd.psi);
+  for (let j = 0; j < 16; j++) {
+    const o = j * 3;
+    gP[j].set((P[a + o] * v + P[b + o] * u) * sc, (P[a + o + 1] * v + P[b + o + 1] * u) * sc, (P[a + o + 2] * v + P[b + o + 2] * u) * sc - rz)
+      .applyQuaternion(_seqQ).add(gnd.anchor).addScaledVector(off, gnd.ease);
+  }
+  const qa = i * 16, qb = qa + 16;
+  for (let j = 0; j < 4; j++) {
+    const o = j * 4;
+    _qa.set(Qs[qa + o], Qs[qa + o + 1], Qs[qa + o + 2], Qs[qa + o + 3]).normalize();
+    _qb.set(Qs[qb + o], Qs[qb + o + 1], Qs[qb + o + 2], Qs[qb + o + 3]).normalize();
+    gQ[j].slerpQuaternions(_qa, _qb, u).premultiply(_seqQ);
+  }
+}
+function poseGround(F, role, t, human, hd, headQuat, hands, dt) {
+  const B = F.B, w = F.wrap, fs = F.flinch, sp = F.spineBones;
+  gSample(role, t);
+  const tgt = G_S * GROUND.leg[role] / F.legLen;                             // sized so his legs are as long as the clip's
+  w.scale.setScalar(w.scale.x + (tgt - w.scale.x) * Math.min(1, dt * 6));
+  w.position.set(0, 0, 0); w.rotation.set(0, 0, 0);
+  for (const d of F.driven) d.b.quaternion.copy(d.q);                        // back to the rest pose
+  B.Hips.position.copy(F.hipsPos0);
+  w.updateMatrixWorld(true);
+  F.steps[0].init = F.steps[1].init = false; F.anchorInit = false; F.bodyYaw = null;   // the standing footwork starts fresh afterwards
+  // hips where the clip has them; spine, neck and head turned as in the clip
+  _bb.copy(gP[0]); B.Hips.parent.worldToLocal(_bb); B.Hips.position.copy(_bb);
+  setWorldQuat(B.Hips, _gq2.copy(gQ[0]).multiply(F.hipsQ0)); B.Hips.updateMatrixWorld(true);
+  for (let i = 0; i < sp.length; i++) {
+    setWorldQuat(sp[i], _gq2.slerpQuaternions(gQ[0], gQ[1], (i + 1) / sp.length).multiply(F.spineQ0[i])); sp[i].updateMatrixWorld(true);
+  }
+  if (F.neck) { setWorldQuat(F.neck, _gq2.copy(gQ[2]).multiply(F.neckQ0)); F.neck.updateMatrixWorld(true); }
+  setWorldQuat(B.Head, _gq2.copy(gQ[3]).multiply(F.headQ0)); B.Head.updateMatrixWorld(true);
+  // legs: every segment points the way the clip's does
+  const leg = (U, L, Ft, toe, a) => {
+    aimSeg(U, L, _gs.subVectors(gP[a + 1], gP[a])); aimSeg(L, Ft, _gs.subVectors(gP[a + 2], gP[a + 1]));
+    if (toe) aimSeg(Ft, toe, _gs.subVectors(gP[a + 3], gP[a + 2]));
+  };
+  leg(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, F.toes[0], 8); leg(B.RightUpLeg, B.RightLeg, B.RightFoot, F.toes[1], 12);
+  if (!human) {                                                              // a bot: arms from the clip too, gloves on his wrists
+    aimSeg(B.LeftArm, B.LeftForeArm, _gs.subVectors(gP[3], gP[2])); aimSeg(B.LeftForeArm, B.LeftHand, _gs.subVectors(gP[4], gP[3]));
+    aimSeg(B.RightArm, B.RightForeArm, _gs.subVectors(gP[6], gP[5])); aimSeg(B.RightForeArm, B.RightHand, _gs.subVectors(gP[7], gP[6]));
+    if (fs.t < fs.dur) {                                                     // his head snaps away from a shot
+      fs.t += dt;
+      const u = Math.min(1, fs.t / fs.dur), env = (u < 0.15 ? u / 0.15 : Math.pow(1 - (u - 0.15) / 0.85, 2)) * fs.pow;
+      _gu.set(0, 1, 0).applyQuaternion(gQ[1]); _ax.crossVectors(_gu, fs.dir);
+      if (_ax.lengthSq() > 1e-6) rotWorld(B.Head, _ax.normalize(), 0.45 * env);
+    }
+    if (hands) for (let i = 0; i < 2; i++) {
+      _gs.subVectors(gP[i ? 7 : 4], gP[i ? 6 : 3]).normalize();
+      (i ? B.RightHand : B.LeftHand).getWorldPosition(hands[i].position).addScaledVector(_gs, 0.1);
+      hands[i].quaternion.setFromUnitVectors(_fistZ, _gs);
+    }
+    return;
+  }
+  // a player: the spine leans to where their head really is, the head turns with the headset, the arms reach their real hands
+  _gu.set(0, 1, 0).applyQuaternion(headQuat); _gf.set(0, 0, -1).applyQuaternion(headQuat);
+  _T.copy(hd).addScaledVector(_gu, -0.1 - (F.isMe ? F.neckLen * w.scale.x : 0)).addScaledVector(_gf, F.isMe ? -0.07 : 0);
+  for (let i = 0; i < sp.length; i++) {
+    B.Head.getWorldPosition(_ba); sp[i].getWorldPosition(_bb);
+    _bc.subVectors(_ba, _bb); _bd.subVectors(_T, _bb);
+    if (_bc.lengthSq() < 1e-8 || _bd.lengthSq() < 1e-8) continue;
+    _qb.setFromUnitVectors(_bc.normalize(), _bd.normalize());
+    const ang = 2 * Math.acos(Math.min(1, Math.abs(_qb.w)));                 // no folding in half if the player walks off
+    _qa.identity().slerp(_qb, Math.min(1, 0.5 / Math.max(ang, 1e-4)) / (sp.length - i));
+    sp[i].getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(sp[i], _bw); sp[i].updateMatrixWorld(true);
+  }
+  _yawQ.setFromAxisAngle(UP, BOXER_YAW);
+  _hq.copy(headQuat).multiply(_yawQ).multiply(F.headQ0);
+  if (F.neck) {
+    B.Head.getWorldQuaternion(_bw);
+    _qb.copy(_hq).multiply(_qi.copy(_bw).invert());
+    _qa.identity().slerp(_qb, 0.4);
+    F.neck.getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(F.neck, _bw); F.neck.updateMatrixWorld(true);
+  }
+  setWorldQuat(B.Head, _hq); B.Head.updateMatrixWorld(true);
+  _gl.set(1, 0, 0).applyQuaternion(gQ[1]); _gu.set(0, 1, 0).applyQuaternion(gQ[1]);       // the chest's left and up: elbows go down the body and out
+  _pole.copy(_gu).multiplyScalar(-1).addScaledVector(_gl, 0.5);
+  solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(hands[0]), _pole);
+  _pole.copy(_gu).multiplyScalar(-1).addScaledVector(_gl, -0.5);
+  solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(hands[1]), _pole);
+}
+function cageRoom(from, dir) {                   // how far one can go from a point before reaching the fence
+  let d = 0;
+  for (; d < 4; d += 0.1) { _gc.copy(from).addScaledVector(dir, d + 0.1); _gs.copy(_gc); clampCage(_gs, CAGE_AP - 0.35); if (_gs.distanceToSquared(_gc) > 1e-8) break; }
+  return d;
+}
+function sprawling(vr) {                         // both hands dropped low: the defence against a takedown
+  if (!vr) return !!keys.KeyC;
+  camera.getWorldPosition(_gc);
+  return ctrls.every(c => c.userData.glove.getWorldPosition(_gs).y < _gc.y - 0.5);
+}
+function tryTakedown() {                         // I shoot: the other side answers whether it worked
+  const now = performance.now();
+  if (!GROUND || !connected || koAt || resting || gnd.on || gnd.pending || gnd.incoming || now < gnd.cool || !remote.seen || remote.fall || !boxer.ready || stamina < 25) return false;
+  camera.getWorldPosition(_p);
+  const dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz);
+  if (d > TD_RANGE || d < 0.2) return false;
+  camera.getWorldDirection(_fwd);
+  if ((_fwd.x * dx + _fwd.z * dz) / d < 0.3) return false;                   // I have to be facing them
+  stamina = Math.max(0, stamina - 30); staminaAt = now; gnd.cool = now + 4500;
+  gnd.pending = { at: now, a: [r3(_p.x), r3(_p.z), r3(dx / d), r3(dz / d)] };   // where the clip is anchored: my spot, and the direction of the drive
+  send({ t: 'td', a: gnd.pending.a });
+  return true;
+}
+function stuffed(mine) {
+  const now = performance.now();
+  gnd.cool = now + 4500;
+  card(mine ? 'STUFFED!' : 'STUFFED IT!', '', null, 0.9); thud(0.8, 220); cheer(0.2, 1.5);
+  if (mine) { stamina = Math.max(0, stamina - 10); staminaAt = now; if (bot) bot.next = Math.min(bot.next, 0.4); }
+}
+function startGround(role, a) {
+  if (!GROUND || gnd.on) return;
+  const vr = renderer.xr.isPresenting, orole = role === 'top' ? 'bot' : 'top';
+  gnd.anchor.set(a[0], 0, a[1]); clampCage(gnd.anchor, CAGE_AP - 0.35);
+  gnd.dir.set(a[2], 0, a[3]);
+  if (gnd.dir.lengthSq() < 0.25) gnd.dir.set(0, 0, -1);
+  gnd.dir.normalize(); gnd.psi = Math.atan2(gnd.dir.x, gnd.dir.z);
+  let room = cageRoom(gnd.anchor, gnd.dir);
+  if (room < 1.9) { gnd.anchor.addScaledVector(gnd.dir, room - 1.9); clampCage(gnd.anchor, CAGE_AP - 0.35); room = cageRoom(gnd.anchor, gnd.dir); }   // backed onto the fence: start a step further in
+  gnd.k = Math.max(0.3, Math.min(0.75, (room / G_S - 0.6) / 3.03));
+  Object.assign(gnd, { on: true, role, t: 0, fixed: false, esc: 0, botEsc: 0, since: performance.now(), pitch: 0, ease: 0, yaw0: rig.rotation.y, pending: null, incoming: null });
+  // both of us slide from where we really are to where the clip starts
+  const mine = role === 'top' ? gnd.offTop : gnd.offBot, theirs = role === 'top' ? gnd.offBot : gnd.offTop;
+  gSample(role, 0); _gEye.set(0, 0.1 * G_S, 0.09 * G_S).applyQuaternion(gQ[3]).add(gP[1]);
+  camera.getWorldPosition(_p); mine.subVectors(_p, _gEye);
+  gSample(orole, 0); theirs.subVectors(remote.head.position, gP[1]); theirs.y = 0;
+  gnd.ease = 1;
+  camera.getWorldDirection(_fwd);                                           // by the time we land I am turned square to them
+  const sgn = role === 'top' ? 1 : -1;
+  gnd.yaw1 = gnd.yaw0 + angDiff(Math.atan2(-gnd.dir.x * sgn, -gnd.dir.z * sgn), Math.atan2(-_fwd.x, -_fwd.z));
+  if (kick.t >= 0) { kick.t = -1; kickLeg.visible = kickFoot.visible = false; }
+  if (bot) { bot.atk = null; bot.slip = null; bot.shot = 0; }
+  card(role === 'top' ? 'TAKEDOWN!' : 'TAKEN DOWN!', role === 'top' ? 'GROUND AND POUND' : (vr ? 'HOLD BOTH GRIPS TO GET UP' : 'HOLD G TO GET UP'), null, 1.8);
+  say('Takedown!'); cheer(0.3, 2.5); ooh(0.4); buzz(0, 0.8, 200); buzz(1, 0.8, 200);
+}
+function groundRig() {                           // my view: carried along the clip's head on the way down, then left alone
+  if (gnd.fixed) return;
+  const role = gnd.role;
+  gSample(role, Math.min(gnd.t, G_REF));
+  _gEye.set(0, 0.1 * G_S, 0.09 * G_S).applyQuaternion(gQ[3]).add(gP[1]);
+  gnd.pitch = G_PITCH[role] * (role === 'bot' ? smooth(0.9, 1.9, gnd.t) : smooth(0.5, 1.7, gnd.t));
+  _gAxis.copy(gnd.dir).multiplyScalar(role === 'top' ? 1 : -1).cross(UP).normalize();    // tip the world about my shoulders' line
+  _tiltQ.setFromAxisAngle(_gAxis, gnd.pitch);
+  rig.quaternion.setFromAxisAngle(UP, gnd.yaw0 + (gnd.yaw1 - gnd.yaw0) * smooth(0, 0.7, gnd.t)).premultiply(_tiltQ);
+  rig.position.copy(_gEye).sub(_gc.copy(camera.position).applyQuaternion(rig.quaternion));
+  if (gnd.t >= G_REF) { gnd.fixed = true; if (!renderer.xr.isPresenting) pitch = role === 'top' ? -0.45 : 0.3; }   // desktop: look at them
+}
+function guardNear(hand, vr) {                   // is one of my gloves in the way of his punch right now?
+  const g = remote.hands[hand].position;
+  for (let i = 0; i < 2; i++) if ((vr ? ctrls[i].userData.glove : desk[i]).getWorldPosition(_gs).distanceTo(g) < 0.28) return true;
+  return false;
+}
+function botGroundStrike(hand, vr, blocked) {    // one of the clip's punches arrives: did I cover up, or did it land?
+  const g = remote.hands[hand].position, at = [r3(g.x), r3(g.y), r3(g.z)];
+  let cover = 0;
+  camera.getWorldPosition(_gc);
+  for (let i = 0; i < 2; i++) if ((vr ? ctrls[i].userData.glove : desk[i]).getWorldPosition(_gs).distanceTo(_gc) < 0.47) cover++;
+  if (!blocked && (guardNear(hand, vr) || (cover === 2 && Math.random() < 0.7))) blocked = true;   // both hands up by my head: most of them land on gloves
+  if (blocked) { onData({ t: 'block', p: at }); return; }
+  _gs.copy(_gc);
+  if (_gs.distanceTo(g) < 0.4) { onData({ t: 'hit', damage: Math.round(bot.L.dmg * 0.35), head: true, p: at }); gnd.esc = Math.max(0, gnd.esc - 0.3); }
+}
+function groundPending(now, vr) {                // takedown attempts that are waiting for an answer
+  if (gnd.pending && now - gnd.pending.at > 1600) gnd.pending = null;       // no answer came: forget it
+  if (bot && bot.tdAt && now >= bot.tdAt) {                                  // the bot's answer to my shot; a rocked bot defends badly
+    bot.tdAt = 0;
+    onData({ t: 'tdr', ok: !(bot.hp > 0 && Math.random() < bot.L.stuff * (bot.stun ? 0.3 : 1)) });
+  }
+  if (gnd.incoming && now - gnd.incoming.at > 450) {                         // my moment to sprawl is over
+    const a = gnd.incoming.a; gnd.incoming = null;
+    if (koAt || resting || hp <= 0 || gnd.on) send({ t: 'tdr', ok: false });
+    else if (sprawling(vr)) { send({ t: 'tdr', ok: false }); stuffed(false); }
+    else { send({ t: 'tdr', ok: true }); startGround('bot', a); }
+  }
+}
+function groundUpdate(dt, now, vr) {
+  const G = GROUND, over = hp <= 0 || remoteHp <= 0 || !!koAt;
+  if (!over) {                                                               // a finish on the ground freezes them where they are
+    const prev = gnd.t;
+    gnd.t += dt * (gnd.t < G_REF ? 1 : 0.75);
+    if (gnd.hold !== undefined) gnd.t = gnd.hold;                           // test hook: freeze the clip at one moment
+    if (bot && gnd.role === 'bot') for (const h of G.hits) {
+      if (h[0] <= G_REF) continue;
+      if (gnd.t > h[0] - 0.22 && gnd.t < h[0] && guardNear(h[1], vr)) gnd.blk = h[0];      // my glove got in the way of this one on its way down
+      if (h[0] > prev && h[0] <= gnd.t) botGroundStrike(h[1], vr, gnd.blk === h[0]);
+    }
+    if (gnd.t >= G.loop[1]) gnd.t -= G.loop[1] - G.loop[0];                  // the ground and pound repeats
+  }
+  gnd.ease = 1 - smooth(0, 0.4, gnd.t);
+  groundRig();
+  if (over) return;
+  if (gnd.t >= G_REF) {
+    if (gnd.role === 'bot') {                                                // I am underneath: hold both grips to work back to my feet
+      const holding = vr ? ctrls.every(c => c.userData.sq) : !!keys.KeyG;
+      gnd.esc = Math.max(0, Math.min(1, gnd.esc + (holding ? dt / 3 : -dt / 6)));
+      if (gnd.esc >= 1) { send({ t: 'up' }); standUp(); return; }
+    } else if (bot) { gnd.botEsc += dt; if (gnd.botEsc > bot.L.esc) { standUp(); return; } }   // the bot underneath works his way out
+    if ((isHost || bot) && now - gnd.since > 10500) { send({ t: 'up' }); standUp(); return; }   // the referee stands them up
+  }
+  if (resting) standUp();                                                    // the bell
+}
+function standUp() {                             // both back on their feet, facing each other where they were lying
+  if (!gnd.on) return;
+  const now = performance.now();
+  gnd.ease = 0; gSample('top', G_REF); _gc.copy(gP[0]); _gc.y = 0;
+  clampCage(_gc, CAGE_AP - 1.3);
+  _spotT.copy(_gc).addScaledVector(gnd.dir, -0.75); _spotB.copy(_gc).addScaledVector(gnd.dir, 0.75);
+  clampCage(_spotT, CAGE_AP - 0.5); clampCage(_spotB, CAGE_AP - 0.5);
+  const mine = gnd.role === 'top' ? _spotT : _spotB, theirs = gnd.role === 'top' ? _spotB : _spotT;
+  gnd.on = false; gnd.fixed = false; gnd.pitch = 0; gnd.cool = now + 5000; gnd.blinkAt = now;   // a blink covers the jump back to my feet
+  rig.rotation.set(0, gnd.yaw1, 0);
+  if (!renderer.xr.isPresenting) pitch = 0;
+  _gs.copy(camera.position).applyQuaternion(rig.quaternion);
+  rig.position.set(mine.x - _gs.x, 0, mine.z - _gs.z);
+  if (bot) { bot.pos.set(theirs.x, 0, theirs.z); bot.atk = null; bot.shot = 0; bot.stun = Math.max(bot.stun, 0.8); bot.next = 1.5; }
+  remote.seen = false;                                                       // the other body snaps to its feet instead of sliding there
+  if (!koAt) refCall('up');
+}
+
+// ---------- the referee: a third body that walks round the fighters and gives a few signals ----------
+Object.assign(ref, { pos: new THREE.Vector3(2.5, 0, 0.3), yaw: 0, act: '', actT: 9 });
+const REF_ACTS = { fight: 1.0, stop: 3.2, up: 1.3, win: 4.5 };
+const refHead = new THREE.Vector3(), refQ = new THREE.Quaternion(), refE = new THREE.Euler(), _rf = new THREE.Vector3(), _rs = new THREE.Vector3();
+const refHands = [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)) }));
+function refCall(act) { ref.act = act; ref.actT = 0; }
+function updateRef(dt) {
+  if (!ref.ready) return;
+  const show = connected && quality >= 1;        // he is the first thing to go when the headset struggles
+  ref.wrap.visible = show;
+  if (!show) return;
+  camera.getWorldPosition(_p);
+  const ox = remote.seen ? remote.head.position.x : -_p.x, oz = remote.seen ? remote.head.position.z : -_p.z;
+  const cx = (_p.x + ox) / 2, cz = (_p.z + oz) / 2;                          // the middle of the action
+  let px = -(oz - _p.z), pz = ox - _p.x; const pl = Math.hypot(px, pz) || 1; px /= pl; pz /= pl;   // sideways to the fighters
+  const active = ref.actT < (REF_ACTS[ref.act] || 0);
+  const close = active && ref.act !== 'win' ? 1.2 : gnd.on ? 1.5 : 2.1;
+  let bx = ref.pos.x, bz = ref.pos.z, bc = 1e9;
+  for (const s of [1, -1]) {                                                 // either side of them: the one he is already near, unless the fence is in the way
+    _gs.set(cx + px * close * s, 0, cz + pz * close * s); _gc.copy(_gs); clampCage(_gc, CAGE_AP - 0.5);
+    const c = _gc.distanceTo(ref.pos) + _gc.distanceTo(_gs) * 4;
+    if (c < bc) { bc = c; bx = _gc.x; bz = _gc.z; }
+  }
+  const ddx = bx - ref.pos.x, ddz = bz - ref.pos.z, dl = Math.hypot(ddx, ddz);
+  if (dl > 0.3) { const st = Math.min(dl, (ref.act === 'stop' && active ? 3.2 : 1.4) * dt); ref.pos.x += ddx / dl * st; ref.pos.z += ddz / dl * st; }
+  const fx = cx - ref.pos.x, fz = cz - ref.pos.z;
+  if (fx * fx + fz * fz > 0.01) ref.yaw += angDiff(Math.atan2(-fx, -fz), ref.yaw) * Math.min(1, dt * 5);   // he always watches them
+  _rf.set(-Math.sin(ref.yaw), 0, -Math.cos(ref.yaw)); _rs.set(Math.cos(ref.yaw), 0, -Math.sin(ref.yaw));   // his forward and his right
+  const t = ref.actT, low = gnd.on ? 0.25 : 0;                               // he bends down to watch the ground work
+  ref.actT += dt;
+  refHead.set(ref.pos.x, 1.74 - low + Math.sin(performance.now() / 900) * 0.008, ref.pos.z).addScaledVector(_rf, low * 0.8);
+  refQ.setFromEuler(refE.set(gnd.on ? -0.55 : -0.08, ref.yaw, 0, 'YXZ'));
+  for (let i = 0; i < 2; i++) {                                              // hands by his sides
+    const h = refHands[i];
+    h.position.copy(ref.pos).addScaledVector(_rs, i ? 0.28 : -0.28).addScaledVector(_rf, 0.08 + low); h.position.y = 0.78 - low * 0.3;
+  }
+  if (active) {
+    const u = t / REF_ACTS[ref.act], L = refHands[0].position, R = refHands[1].position;
+    if (ref.act === 'fight') {                                               // "fight!": his arm chops down between them
+      R.copy(ref.pos).addScaledVector(_rf, 0.5).addScaledVector(_rs, 0.1); R.y = 1.5 - 0.7 * smooth(0.35, 0.6, u);
+    } else if (ref.act === 'stop') {                                         // waving it off: both arms cross over his head
+      const w = Math.sin(t * 9) * 0.3;
+      L.copy(ref.pos).addScaledVector(_rf, 0.3).addScaledVector(_rs, -0.05 + w); L.y = 1.8;
+      R.copy(ref.pos).addScaledVector(_rf, 0.3).addScaledVector(_rs, 0.05 - w); R.y = 1.8;
+    } else if (ref.act === 'up') {                                           // "on your feet": both palms lift
+      const y = 0.85 + 0.5 * smooth(0.1, 0.7, u);
+      L.copy(ref.pos).addScaledVector(_rf, 0.4).addScaledVector(_rs, -0.22); L.y = y;
+      R.copy(ref.pos).addScaledVector(_rf, 0.4).addScaledVector(_rs, 0.22); R.y = y;
+    } else if (ref.act === 'win') {                                          // the decision: one arm goes up
+      R.copy(ref.pos).addScaledVector(_rs, 0.32); R.y = 1.1 + 0.85 * smooth(0, 0.2, u);
+    }
+  }
+  poseFighter(ref, refHead, refQ, ref.yaw, refHands, null, 0, dt);
+}
+
+let turnArmed = true;
+function snapTurn(a) {                           // turn the play space about my head, so I stay where I am
+  camera.getWorldPosition(_p);
+  rig.position.sub(_p).applyAxisAngle(UP, a).add(_p); rig.rotation.y += a;
+}
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -1312,16 +1708,22 @@ renderer.setAnimationLoop(() => {
   // --- movement ---
   let mx = 0, mz = 0;
   if (vr) {
-    for (const c of ctrls) {
+    let tx = 0;
+    for (const c of ctrls) {                    // left stick walks, right stick turns
       const gp = c.userData.gp;
-      if (gp && gp.axes && gp.axes.length >= 4) { mx += gp.axes[2]; mz += gp.axes[3]; }
+      if (!gp || !gp.axes || gp.axes.length < 4) continue;
+      if (c.userData.hand === 'right') tx = gp.axes[2]; else { mx += gp.axes[2]; mz += gp.axes[3]; }
     }
     if (Math.abs(mx) < 0.15) mx = 0;
     if (Math.abs(mz) < 0.15) mz = 0;
+    if (Math.abs(tx) < 0.3) turnArmed = true;   // snap turn: one step per flick, so the view never swims
+    else if (turnArmed && Math.abs(tx) > 0.65 && !gnd.on) { turnArmed = false; snapTurn(tx > 0 ? -Math.PI / 6 : Math.PI / 6); }
   } else {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
     mz = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+    let tx = 0, ty = -0.12, tz = -0.95;         // where a punch ends up, in front of my face
+    if (gnd.on && remote.seen) { _v.copy(remote.head.position); camera.worldToLocal(_v); if (_v.z < -0.15 && _v.length() < 1.2) { tx = _v.x; ty = _v.y; tz = _v.z - 0.05; } }
     for (let i = 0; i < 2; i++) {               // punch animation
       const h = desk[i], u = h.userData;
       u.base.lerp((guardMouse || keys.Space) ? u.guard : u.rest, Math.min(1, dt * 12));
@@ -1331,11 +1733,13 @@ renderer.setAnimationLoop(() => {
         if (u.punchT >= 0.22) u.punchT = -1; else k = Math.sin(Math.PI * u.punchT / 0.22);
       }
       // punch drives the glove from where it is to the centre line, about face height
-      h.position.set(u.base.x * (1 - k) * (1 - k), u.base.y + (-0.12 - u.base.y) * k, u.base.z + (-0.95 - u.base.z) * k);
+      h.position.set(u.base.x * (1 - k) * (1 - k) + tx * k, u.base.y + (ty - u.base.y) * k, u.base.z + (tz - u.base.z) * k);
     }
   }
   desk[0].visible = desk[1].visible = !vr;
-  if (mx || mz) {
+  if (connected) groundPending(now, vr);
+  if (gnd.on) groundUpdate(dt, now, vr);        // on the ground nobody walks: the clip places us
+  else if (mx || mz) {
     camera.getWorldDirection(_fwd); _fwd.y = 0;
     if (_fwd.lengthSq() > 1e-6) {
       _fwd.normalize(); _right.crossVectors(_fwd, UP);
@@ -1346,17 +1750,20 @@ renderer.setAnimationLoop(() => {
   rig.updateMatrixWorld(true);
 
   // --- remote avatar ---
-  if (bot && connected) updateBot(sdt, vr);
+  if (bot && connected) { if (gnd.on) remoteHp = bot.hp; else updateBot(sdt, vr); }
   const wasDown = remote.fall >= 1;
   remote.fall = remoteHp <= 0 ? Math.min(1, (remote.fall || 0) + sdt / 0.8) : 0;      // knocked down on KO
   if (!wasDown && remote.fall >= 1) { thud(1.3, 180); cheer(0.3, 3); }               // he hits the canvas
-  remote.hands[0].visible = remote.hands[1].visible = remote.bar.visible = !remote.fall;
+  remote.bar.visible = !remote.fall;
+  remote.hands[0].visible = remote.hands[1].visible = !remote.fall || gnd.on;   // stopped on the ground, he keeps his gloves on
   if (remote.target) {
     const snap = !remote.seen;
     const sk = 1 - Math.exp(-dt * 22);                             // same smoothing at any frame rate
-    applyPose(remote.head, remote.target.h, snap, sk);
-    applyPose(remote.hands[0], remote.target.l, snap, sk);
-    applyPose(remote.hands[1], remote.target.r, snap, sk);
+    if (!(gnd.on && bot && boxer.ready)) {                         // on the ground a bot's head and gloves come from the clip instead
+      applyPose(remote.head, remote.target.h, snap, sk);
+      applyPose(remote.hands[0], remote.target.l, snap, sk);
+      applyPose(remote.hands[1], remote.target.r, snap, sk);
+    }
     const hd = remote.head.position;
     _fwd.set(0, 0, -1).applyQuaternion(remote.head.quaternion);
     const ryaw = Math.atan2(-_fwd.x, -_fwd.z);
@@ -1370,7 +1777,14 @@ renderer.setAnimationLoop(() => {
     for (const a of remote.arms) a[0].visible = a[1].visible = !useBoxer;
     if (useBoxer) {
       boxer.wrap.visible = connected;
-      poseFighter(boxer, hd, remote.head.quaternion, ryaw, remote.hands, remote.target.k, remote.fall, sdt);
+      if (gnd.on && GROUND) {
+        const orole = gnd.role === 'top' ? 'bot' : 'top';
+        if (bot) {
+          poseGround(boxer, orole, gnd.t, false, null, null, remote.hands, sdt);
+          boxer.B.Head.getWorldPosition(hd); hd.add(_v.set(0, 0.09, 0.03).applyQuaternion(gQ[3]));   // the middle of his skull, for my punches
+        } else poseGround(boxer, orole, Math.min(gnd.t, G_REF), true, hd, remote.head.quaternion, remote.hands, sdt);
+        (boxer.spineBones[boxer.spineBones.length - 1] || boxer.B.Hips).getWorldPosition(remote.body.position);
+      } else poseFighter(boxer, hd, remote.head.quaternion, ryaw, remote.hands, remote.target.k, remote.fall, sdt);
       for (let i = 0; i < faceMarks.length; i++) faceMarks[i].visible = remoteHp < FACE_AT[i];
     } else for (let s = 0; s < 2; s++) {
       const sign = s ? 1 : -1;
@@ -1378,6 +1792,7 @@ renderer.setAnimationLoop(() => {
       solveArm(_sh, remote.hands[s].position, sign, remote.arms[s][0], remote.arms[s][1]);
     }
     remote.bar.position.set(remote.head.position.x, remote.head.position.y + 0.32, remote.head.position.z);
+    if (gnd.on && gnd.role === 'top') remote.bar.position.set(remote.head.position.x, remote.head.position.y + 0.02, remote.head.position.z).addScaledVector(gnd.dir, 0.34);   // on the canvas past his head
     camera.getWorldQuaternion(_q); remote.bar.quaternion.copy(_q);
     remote.seen = true; remote.group.visible = connected;
   }
@@ -1392,7 +1807,8 @@ renderer.setAnimationLoop(() => {
         o.getWorldPosition(myHands[i].position); o.getWorldQuaternion(myHands[i].quaternion);
       }
       if (kick.t >= 0) { _mk[0] = kick.pos.x; _mk[1] = kick.pos.y; _mk[2] = kick.pos.z; _mk[3] = kick.side; }
-      poseFighter(me, _mp, _mq, _meul.setFromQuaternion(_mq, 'YXZ').y, myHands, kick.t >= 0 ? _mk : null, 0, dt);
+      if (gnd.on && GROUND) poseGround(me, gnd.role, Math.min(gnd.t, G_REF), true, _mp, _mq, myHands, dt);
+      else poseFighter(me, _mp, _mq, _meul.setFromQuaternion(_mq, 'YXZ').y, myHands, kick.t >= 0 ? _mk : null, 0, dt);
     }
   }
   remote.bar.setHp(remoteHp);
@@ -1408,7 +1824,7 @@ renderer.setAnimationLoop(() => {
       const won = hp > 0, fin = won ? lastOut : lastIn;
       const rn = Math.min(ROUNDS, Math.floor(Math.max(0, el) / cyc) + 1), into = Math.max(0, Math.min(ROUND_S, el - (rn - 1) * cyc));
       if (boxer.ready) boxer.fallRoll = Math.random() < 0.5 ? -0.25 : 0.25;
-      bell(3); say(won ? 'Knockout! You win!' : 'Knockout. You lose.'); cheer(0.35, 5);
+      bell(3); say(won ? 'Knockout! You win!' : 'Knockout. You lose.'); cheer(0.35, 5); refCall('stop');
       pendingCard = [fin.head && fin.damage >= 16 ? 'KO' : 'TKO', (won ? 'YOU WIN' : 'YOU LOSE') + '  ·  ROUND ' + rn + '  ' + fmt(into), statRows()];
     } else if (el < 0) {                          // walk-in: a few seconds before the first bell
       resting = true;
@@ -1422,12 +1838,12 @@ renderer.setAnimationLoop(() => {
         if (el >= ROUNDS * cyc - REST_S) {
           const j = judge();
           koAt = now; bell(3); say('It goes to the judges. ' + (j.res > 0 ? 'You win!' : j.res < 0 ? 'You lose.' : 'It is a draw.')); cheer(0.25, 4);
-          card(j.big, j.sub, j.rows);
+          card(j.big, j.sub, j.rows); refCall('win');
         } else if (resting) {                     // end of round: bell, both corners recover a little
           const r = stats.rounds[Math.min(ROUNDS - 1, rnd)];
           bell(2); say('End of round ' + (rnd + 1)); cheer(0.1, 2); hp = Math.min(100, hp + 15); if (bot) bot.hp = Math.min(100, bot.hp + 15);
           card('END OF ROUND ' + (rnd + 1), 'DAMAGE   ' + r.dealt + ' – ' + r.taken, null, 5);
-        } else { bell(1); say('Fight!'); card('FIGHT!', '', null, 1.1); cheer(0.12, 1.5); }
+        } else { bell(1); say('Fight!'); card('FIGHT!', '', null, 1.1); cheer(0.12, 1.5); refCall('fight'); }
         lastPhase = phase;
       }
       if (resting && cyc - into < 3 && cardFor !== rnd && rnd + 1 < ROUNDS && !koAt) { cardFor = rnd; card('ROUND ' + (rnd + 2), 'GET READY', null, 2.6); say('Round ' + (rnd + 2)); }
@@ -1452,7 +1868,7 @@ renderer.setAnimationLoop(() => {
     _vel.subVectors(_p, _prev);
     const speed = st.has ? _vel.length() / dt : 0;
     st.prev.copy(_p); st.has = true; st.speed = speed;
-    if (!connected || !remote.seen || ko || resting || speed <= 2 || now - st.lastHit < 400) continue;
+    if (!connected || !remote.seen || ko || resting || speed <= 2 || now - st.lastHit < 400 || (gnd.on && gnd.t < 2.2)) continue;   // no punching in the middle of a takedown
     const at = [r3(_p.x), r3(_p.y), r3(_p.z)];
 
     // BLOCK: my glove ran into one of their gloves first -> punch is dead, no damage
@@ -1463,12 +1879,19 @@ renderer.setAnimationLoop(() => {
       continue;
     }
 
+    if (gnd.on && bot && gnd.role === 'top' && _p.distanceTo(remote.head.position) < HEAD_R + GLOVE_R + 0.05 && Math.random() < bot.L.cover) {
+      st.lastHit = now;                           // underneath me the bot covers up and rolls with some of them
+      send({ t: 'block', p: at }); stamina = Math.max(0, stamina - 4); staminaAt = now; curRound().stuffed++;
+      spark(at, 0xffffff); thud(0.5, 2500); buzz(i, 0.3, 50);
+      continue;
+    }
     let base = 0;
     const hd = remote.head.position, b = remote.body.position;
     if (_p.distanceTo(hd) < HEAD_R + GLOVE_R) { base = 20; _v.subVectors(hd, _prev); }
-    else if (Math.hypot(_p.x - b.x, _p.z - b.z) < BODY_R + GLOVE_R && Math.abs(_p.y - b.y) < BODY_H / 2 + GLOVE_R) { base = 10; _v.subVectors(b, _prev); _v.y = 0; }
+    else if (gnd.on ? _p.distanceTo(b) < 0.27 : (Math.hypot(_p.x - b.x, _p.z - b.z) < BODY_R + GLOVE_R && Math.abs(_p.y - b.y) < BODY_H / 2 + GLOVE_R)) { base = 10; _v.subVectors(b, _prev); if (!gnd.on) _v.y = 0; }
     if (base && _vel.dot(_v) > 0) {               // glove must be travelling INTO the target, not pulling back
-      const damage = Math.round(base * Math.min(1.5, Math.max(0.6, speed / 4)) * (0.55 + 0.45 * stamina / 100));   // harder punch = more damage; tired arms hit softer
+      const gm = gnd.on ? (gnd.role === 'top' ? 0.45 : 0.3) : 1;               // short punches from the top, weak ones off your back
+      const damage = Math.max(1, Math.round(base * Math.min(1.5, Math.max(0.6, speed / 4)) * (0.55 + 0.45 * stamina / 100) * gm));   // harder punch = more damage; tired arms hit softer
       stamina = Math.max(0, stamina - 7); staminaAt = now; cheer(damage / 120, 0.5);
       st.lastHit = now;
       { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head: base === 20 }; }
@@ -1526,7 +1949,7 @@ renderer.setAnimationLoop(() => {
     lastSend = now;
     const li = ctrls[1].userData.hand === 'left' ? 1 : 0;       // send hands by real handedness so arms attach correctly
     const kp = kick.t >= 0 ? [r3(kick.pos.x), r3(kick.pos.y), r3(kick.pos.z), kick.side] : undefined;
-    send({ t: 's', el: Math.round(now - fightStart), k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp });
+    send({ t: 's', c: myChar, el: Math.round(now - fightStart), k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp });
   }
 
   // --- stamina, vignette, crowd ---
@@ -1544,14 +1967,19 @@ renderer.setAnimationLoop(() => {
   if (connected && remote.seen && !koAt && remoteHp < 40 && now - lowBleedAt > 1300) {     // a badly hurt opponent keeps dripping
     lowBleedAt = now; const h = remote.head.position; bleed([h.x, h.y - 0.05, h.z], 6, true);
   }
-  const bo = koAt && hp <= 0 ? Math.min(0.8, (now - koAt) / 1500) : 0;   // knocked out: the lights go down
+  let bo = koAt && hp <= 0 ? Math.min(0.8, (now - koAt) / 1500) : 0;   // knocked out: the lights go down
+  if (now - gnd.blinkAt < 350) bo = Math.max(bo, 1 - (now - gnd.blinkAt) / 350);   // a blink as I am stood back up
+  const tn = vr && gnd.on && !gnd.fixed ? 0.9 : 0;                        // narrow the view while the takedown carries my head
+  tunnel.material.opacity += (tn - tunnel.material.opacity) * Math.min(1, dt * 8); tunnel.visible = tunnel.material.opacity > 0.02;
+  escBar.visible = gnd.on && gnd.role === 'bot' && gnd.t >= G_REF && !koAt; if (escBar.visible) escBar.setHp(gnd.esc * 100);
   blackout.visible = bo > 0.01; blackout.material.opacity = bo;
   if (connected && !koAt && hp > 0 && hp < 30 && now - beatAt > 720) { beatAt = now; heartbeat(); }
   if (connected && !koAt && !resting && stamina < 35 && now - breathAt > 1100) { breathAt = now; breath(); }
   const wet = Math.min(1, Math.max(0, (now - fightStart) / 150000));     // skin gets shinier with sweat as the fight goes on
   for (const m of skinMats) m.roughness = m.userData.r0 - (m.userData.r0 - 0.36) * wet;
+  updateRef(dt);
   updateArena(dt, now);
-  renderer.render(scene, camera);
+  renderer.render(scene, spyOn && !vr ? spyCam : camera);
 });
 </script>
 </body>
