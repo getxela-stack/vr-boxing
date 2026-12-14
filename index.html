@@ -40,7 +40,7 @@
 <body>
 <div id="menu">
   <h1>VR MMA</h1>
-  <div id="tag">ONLINE CAGE FIGHTING &middot; QUEST 2</div>
+  <div id="tag">CAGE FIGHTING &middot; QUEST&nbsp;2&nbsp;&amp;&nbsp;3</div>
   <div id="charRow">PICK YOUR FIGHTER<br>
     <button class="small pick" data-char="0">ED</button>
     <button class="small pick" data-char="1">PIG</button>
@@ -170,7 +170,18 @@ renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;   // filmic contrast instead of flat colour
-try { renderer.xr.setFoveation(1); } catch (e) {}
+// headset tuning. Nothing here decides whether the game runs (that is plain WebXR): it only picks a starting point.
+const Q3 = /Quest 3/.test(navigator.userAgent);                             // Quest 3 and 3S: clearer lenses and a faster chip, so blur the edges of the view less
+let fov = Q3 ? 0.5 : 1, xrRate = 0, rateCapped = false;                     // xrRate: the refresh rate the headset says the session runs at (0 = it does not say)
+function setFov(v) { fov = v; try { renderer.xr.setFoveation(v); } catch (e) {} }   // 0 = sharp everywhere, 1 = cheapest
+function xrSetRate(r) {                                                     // ask for a refresh rate, only if the headset lists it
+  const s = renderer.xr.getSession();
+  if (!s || !s.updateTargetFrameRate || !s.supportedFrameRates) return false;
+  if (!Array.from(s.supportedFrameRates).some(x => Math.abs(x - r) < 0.5)) return false;
+  try { const p = s.updateTargetFrameRate(r); if (p && p.then) p.then(() => { xrRate = s.frameRate || r; }, () => { xrRate = s.frameRate || xrRate; }); } catch (e) { return false; }
+  xrRate = r; return true;
+}
+setFov(fov);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;   // real shadows from the key light
 document.body.appendChild(renderer.domElement);
 
@@ -1164,6 +1175,8 @@ function startBot(level) {
 window.__dbg.skip = s => { fightStart -= s * 1000; };
 window.__dbg.look =(y, p) => { yaw = y; pitch = p; };
 window.__dbg.setQuality = q => setQuality(q);
+window.__dbg.setFov = v => setFov(v);
+window.__dbg.xr = () => ({ q3: Q3, fov, rate: xrRate, capped: rateCapped, quality, ctrls: ctrls.map(c => ({ hand: c.userData.hand, axes: c.userData.gp && c.userData.gp.axes ? c.userData.gp.axes.length : -1, buttons: c.userData.gp && c.userData.gp.buttons ? c.userData.gp.buttons.length : -1 })) });
 window.__dbg.hurt = v => { if (bot) bot.hp = v; };
 window.__dbg.td = () => tryTakedown();
 window.__dbg.bot = () => bot;
@@ -1337,7 +1350,14 @@ addEventListener('mousemove', e => {
   pitch = Math.max(-1.4, Math.min(1.4, pitch - e.movementY * 0.0025));
 });
 renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, 1.6, 0); });
-renderer.xr.addEventListener('sessionstart', () => { qHold = performance.now() + 6000; qAcc = qN = 0; });   // ignore the stutter while shaders compile
+renderer.xr.addEventListener('sessionstart', () => {
+  qHold = performance.now() + 6000; qAcc = qN = 0;                          // ignore the stutter while shaders compile
+  const s = renderer.xr.getSession();
+  xrRate = (s && s.frameRate) || 0;
+  if (s && s.addEventListener) s.addEventListener('frameratechange', () => { xrRate = s.frameRate || xrRate; });
+  if (xrRate && xrRate < 89 && !rateCapped) xrSetRate(90);                  // Quest 2 starts at 90 Hz; a Quest 3 that starts at 72 is asked for 90 too
+  else if (rateCapped && xrRate > 80) xrSetRate(72);                         // it could not hold 90 earlier on this page: do not make the player sit through that again
+});
 addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -1702,7 +1722,12 @@ renderer.setAnimationLoop(() => {
   if (now < qHold) qAcc = qN = 0; else if (raw < 0.25) { qAcc += raw; qN++; }   // a long gap is a pause (headset off), not a slow frame
   if (qN >= 120) {                                // two seconds of frames: is the headset keeping up?
     const avg = qAcc / qN; qAcc = qN = 0;
-    if (connected && now > qHold && quality > 0 && avg > (vr ? 1 / 55 : 1 / 24)) { setQuality(quality - 1); qHold = now + 4000; }
+    const need = vr ? (xrRate ? xrRate * 0.8 : 55) : 24;                      // frames a second it has to hold, whatever the headset's refresh rate is
+    if (connected && now > qHold && avg > 1 / need) {
+      if (vr && fov < 1) { setFov(1); qHold = now + 3000; }                                        // first the cheapest thing to lose: blurrier edges
+      else if (vr && xrRate > 80 && xrSetRate(72)) { rateCapped = true; qHold = now + 4000; }      // then a steady 72 instead of a stuttering 90
+      else if (quality > 0) { setQuality(quality - 1); qHold = now + 4000; }
+    }
   }
 
   // --- movement ---
