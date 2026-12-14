@@ -386,19 +386,80 @@ function clampCage(v, a) {                       // keep a point inside the hexa
   for (let pass = 0; pass < 2; pass++) for (const n of HEX_N) { const d = v.x * n[0] + v.z * n[1] - a; if (d > 0) { v.x -= d * n[0]; v.z -= d * n[1]; } }
 }
 
-// health bar helper: framed, always drawn on top, colour runs green -> red as it empties
-function makeBar(w, h, fixed) {
-  const g = new THREE.Group();
-  const mk = (ww, hh, c, o, ro) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, hh), new THREE.MeshBasicMaterial({ color: c, fog: false, toneMapped: false, transparent: true, opacity: o, depthTest: false, depthWrite: false }));
-    m.renderOrder = ro; return m;
+// health bars: a framed plate, a glossy fill that runs green -> red, a pale trail that shows the damage just taken and then drains away,
+// quarter marks, and a name with the number. Always drawn on top of the scene.
+const bars = [];
+const barGloss = (() => {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 32;
+  const x = c.getContext('2d'), gr = x.createLinearGradient(0, 0, 0, 32);
+  gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.42, '#dadada'); gr.addColorStop(0.5, '#b0b0b0'); gr.addColorStop(1, '#808080');
+  x.fillStyle = gr; x.fillRect(0, 0, 4, 32);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+function rrect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+function makeBar(w, h, o) {                      // o: { color: one fixed colour, plain: no trail / marks / flash, label: name line above, num: show the number, frame: border colour }
+  o = o || {};
+  const g = new THREE.Group(), inner = new THREE.Group(); g.add(inner);
+  const pad = Math.max(0.0035, h * 0.24), W = w + pad * 2, H = h + pad * 2;
+  const mk = (ww, hh, opt, ro) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, hh), new THREE.MeshBasicMaterial(Object.assign({ fog: false, toneMapped: false, transparent: true, depthTest: false, depthWrite: false }, opt)));
+    m.renderOrder = ro; inner.add(m); return m;
   };
-  const fg = mk(w, h, fixed || 0x33dd33, 1, 996);
-  g.add(mk(w + 0.012, h + 0.012, 0x000000, 0.6, 994), mk(w, h, 0x2a0a0a, 0.9, 995), fg);
+  const tex = (cw, ch, draw) => {
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch; draw(c.getContext('2d'), cw, ch);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  };
+  const pw = 512, ph = Math.max(16, Math.round(512 * H / W)), pp = pad / W * pw;       // the plate's canvas, and how thick the frame is on it
+  mk(W, H, { map: tex(pw, ph, (x, cw, ch) => {
+    rrect(x, 1.5, 1.5, cw - 3, ch - 3, ch * 0.28); x.fillStyle = 'rgba(8,10,15,0.92)'; x.fill();
+    x.lineWidth = Math.max(2, pp * 0.42); x.strokeStyle = o.frame || '#d3d9e6'; x.stroke();
+    x.fillStyle = 'rgba(58,8,8,0.96)'; x.fillRect(pp, pp, cw - pp * 2, ch - pp * 2);                  // the empty part of the bar
+  }) }, 993);
+  const ghost = mk(w, h, { color: 0xfff0c8, opacity: 0.92 }, 994);
+  const fill = mk(w, h, { map: barGloss, color: o.color || 0x33dd33 }, 995);
+  const flash = mk(w, h, { color: 0xffffff, opacity: 0 }, 996);
+  if (!o.plain) mk(w, h, { map: tex(512, 32, (x, cw, ch) => {                                          // quarter marks over the fill
+    for (let i = 1; i < 4; i++) { x.fillStyle = 'rgba(0,0,0,0.6)'; x.fillRect(cw * i / 4 - 2, 0, 3, ch); x.fillStyle = 'rgba(255,255,255,0.28)'; x.fillRect(cw * i / 4 + 1, 0, 1, ch); }
+  }) }, 997);
+  let label = null, lcv = null, ltex = null, ltext = '', lnum = '';
+  if (o.label) {
+    const lh = Math.max(0.02, h * 1.05);
+    lcv = document.createElement('canvas'); lcv.width = 512; lcv.height = Math.round(512 * lh / W);
+    ltex = new THREE.CanvasTexture(lcv); ltex.colorSpace = THREE.SRGBColorSpace; ltex.anisotropy = 4;
+    label = mk(W, lh, { map: ltex }, 997); label.position.y = H / 2 + lh / 2 + 0.002;
+  }
+  const drawLabel = () => {
+    if (!label) return;
+    const x = lcv.getContext('2d'), cw = lcv.width, ch = lcv.height;
+    x.clearRect(0, 0, cw, ch); x.textBaseline = 'middle'; x.lineJoin = 'round';
+    x.font = 'italic 900 ' + Math.round(ch * 0.84) + 'px sans-serif'; x.lineWidth = ch * 0.22; x.strokeStyle = 'rgba(0,0,0,0.9)';
+    x.textAlign = 'left'; x.strokeText(ltext, 8, ch * 0.54); x.fillStyle = '#ffffff'; x.fillText(ltext, 8, ch * 0.54);
+    if (lnum) { x.textAlign = 'right'; x.strokeText(lnum, cw - 8, ch * 0.54); x.fillStyle = '#ffd24a'; x.fillText(lnum, cw - 8, ch * 0.54); }
+    ltex.needsUpdate = true;
+  };
+  let cur = 1, trail = 1, hold = 0, fl = 0, pop = 0, t = 0;
+  const place = (m, f) => { m.scale.x = Math.max(f, 0.0001); m.position.x = -(1 - f) * w / 2; };
+  g.setLabel = txt => { if (txt !== ltext) { ltext = txt; drawLabel(); } };
   g.setHp = v => {
-    const f = Math.max(0, Math.min(100, v)) / 100; fg.scale.x = Math.max(f, 0.0001); fg.position.x = -(1 - f) * w / 2;
-    if (!fixed) fg.material.color.setHSL(0.33 * f, 0.85, 0.5);
+    const f = Math.max(0, Math.min(100, v)) / 100;
+    if (!o.plain && f < cur - 0.004) { hold = 0.5; fl = 1; pop = 1; }            // took damage: flash, and leave the trail where the bar was
+    if (o.plain || f > cur + 0.3) trail = f;                                       // refilled for a new fight: no trail
+    cur = f; place(fill, f);
+    if (!o.color) fill.material.color.setHSL(0.33 * f, 0.9, 0.5);
+    if (o.num) { const n = String(Math.ceil(Math.max(0, v))); if (n !== lnum) { lnum = n; drawLabel(); } }
   };
+  g.tick = dt => {
+    t += dt;
+    if (hold > 0) hold -= dt; else if (trail > cur) trail = Math.max(cur, trail - dt * 0.5);
+    if (trail < cur) trail = cur;
+    place(ghost, trail); ghost.visible = trail > cur + 0.002;
+    fl = Math.max(0, fl - dt * 6); pop = Math.max(0, pop - dt * 5);
+    const low = !o.plain && !o.color && cur > 0 && cur < 0.25 ? 0.22 + 0.22 * Math.sin(t * 9) : 0;    // nearly out: the bar throbs
+    place(flash, cur); flash.material.opacity = Math.max(fl * 0.85, low); flash.visible = flash.material.opacity > 0.01;
+    inner.scale.setScalar(1 + pop * 0.1);
+  };
+  g.state = () => ({ cur, trail, flash: flash.material.opacity, label: ltext, num: lnum });
+  g.setHp(100); g.tick(0); bars.push(g);
   return g;
 }
 
@@ -419,14 +480,14 @@ const ctrls = [0, 1].map(i => {
   const c = renderer.xr.getController(i);
   const glove = makeGlove(0x2255ff); glove.position.z = 0.05;   // sit on the fist, not the controller tip
   c.add(glove); c.userData.glove = glove;
-  c.addEventListener('connected', e => { c.userData.gp = e.data.gamepad; c.userData.hand = e.data.handedness; glove.scale.x = e.data.handedness === 'left' ? -1 : 1; });
+  c.addEventListener('connected', e => { c.userData.gp = e.data.gamepad; c.userData.hand = e.data.handedness; glove.scale.x = e.data.handedness === 'left' ? 1 : -1; });   // the model is a left glove: mirror it for the right hand so both thumbs sit on the inside
   c.addEventListener('disconnected', () => { c.userData.gp = null; });
   c.addEventListener('selectstart', () => { audio(); tryRestart(); });
   rig.add(c);
   return c;
 });
 const desk = [-1, 1].map(s => {
-  const m = makeGlove(0x2255ff);
+  const m = makeGlove(0x2255ff); m.scale.x = -s;                 // left as modelled, right mirrored
   m.userData.rest = new THREE.Vector3(0.32 * s, -0.45, -0.3);    // hands down
   m.userData.guard = new THREE.Vector3(0.1 * s, -0.08, -0.4);    // hands up in front of the face
   m.userData.base = m.userData.rest.clone();
@@ -437,8 +498,8 @@ const desk = [-1, 1].map(s => {
 });
 
 // my HP (HUD, low in view) + KO text, both attached to the camera
-const myBar = makeBar(0.3, 0.02); myBar.position.set(0, -0.3, -0.8); camera.add(myBar);
-const stamBar = makeBar(0.3, 0.008, 0xf2c21a); stamBar.position.set(0, -0.325, -0.8); camera.add(stamBar);   // stamina, under the health bar
+const myBar = makeBar(0.36, 0.024, { label: true, num: true }); myBar.position.set(0, -0.285, -0.8); camera.add(myBar);
+const stamBar = makeBar(0.36, 0.008, { color: 0xf2c21a, plain: true, frame: '#9c8a3c' }); stamBar.position.set(0, -0.312, -0.8); camera.add(stamBar);   // stamina, under the health bar
 const blackout = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
 blackout.position.set(0, 0, -0.33); blackout.renderOrder = 990; blackout.visible = false; camera.add(blackout);   // lights out when I am the one knocked out
 // red vignette at the edge of vision: pulses when I am hit and throbs when my health is low
@@ -459,7 +520,26 @@ const tnCv = document.createElement('canvas'); tnCv.width = tnCv.height = 256;
 }
 const tunnel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(tnCv), transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false, opacity: 0 }));
 tunnel.position.set(0, 0, -0.34); tunnel.renderOrder = 993; tunnel.visible = false; camera.add(tunnel);
-const escBar = makeBar(0.3, 0.012, 0x4aa3ff); escBar.position.set(0, -0.347, -0.8); escBar.visible = false; camera.add(escBar);
+const escBar = makeBar(0.36, 0.016, { color: 0x4aa3ff, plain: true, label: true, frame: '#9cc8ff' }); escBar.setLabel('GET UP'); escBar.position.set(0, -0.19, -0.8); escBar.visible = false; camera.add(escBar);
+// a short instruction that stays in view until the player has done it: GET ON YOUR KNEES, STAND UP
+const hintCv = document.createElement('canvas'); hintCv.width = 1024; hintCv.height = 256;
+const hintTex = new THREE.CanvasTexture(hintCv); hintTex.colorSpace = THREE.SRGBColorSpace;
+const hintMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.18), new THREE.MeshBasicMaterial({ map: hintTex, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+hintMesh.position.set(0, -0.04, -1.1); hintMesh.renderOrder = 998; hintMesh.visible = false; camera.add(hintMesh);
+let hintText = '', hintUntil = 0;
+function hint(text, sub, secs) {
+  hintUntil = text && secs ? performance.now() + secs * 1000 : 0;
+  if (text === hintText) return;
+  hintText = text; hintMesh.visible = !!text;
+  if (!text) return;
+  const x = hintCv.getContext('2d');
+  x.clearRect(0, 0, 1024, 256);
+  rrect(x, 8, 8, 1008, 240, 60); x.fillStyle = 'rgba(8,10,15,0.8)'; x.fill(); x.lineWidth = 8; x.strokeStyle = '#ffd24a'; x.stroke();
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffffff';
+  x.font = 'italic 900 ' + (sub ? 88 : 104) + 'px sans-serif'; x.fillText(text, 512, sub ? 98 : 134, 930);
+  if (sub) { x.font = 'bold 44px sans-serif'; x.fillStyle = '#ffd24a'; x.fillText(sub, 512, 186, 930); }
+  hintTex.needsUpdate = true;
+}
 // soft shadow under the opponent
 const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
 {
@@ -476,6 +556,7 @@ const koMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0),
 koMesh.position.set(0, 0.02, -1.5); koMesh.renderOrder = 999; koMesh.visible = false; camera.add(koMesh);
 let cardUntil = 0, pendingCard = null, cardFor = -1, slowUntil = 0;
 function card(big, sub, rows, secs) {            // centre card: round calls (fade after `secs`), results with a stats table (stay up)
+  window.__dbg.lastCard = big + '|' + (sub || '');
   ctx.clearRect(0, 0, 1024, 640);
   ctx.textAlign = 'center'; ctx.lineJoin = 'round';
   let y = 215;                                   // round calls sit above the opponent, not over his face
@@ -580,8 +661,8 @@ remote.legs = [-1, 1].map(s => {
 // arms: upper + forearm per side, solved every frame from shoulder to glove
 const armGeo = new THREE.CylinderGeometry(0.042, 0.042, 1, 8);
 remote.arms = [0, 1].map(() => [new THREE.Mesh(armGeo, skin), new THREE.Mesh(armGeo, skin)]);
-remote.hands = [makeGlove(0xff2222), makeGlove(0xff2222)];
-remote.bar = makeBar(0.34, 0.02);
+remote.hands = [makeGlove(0xff2222), makeGlove(0xff2222)]; remote.hands[1].scale.x = -1;   // [left, right]
+remote.bar = makeBar(0.42, 0.026, { label: true, num: true });
 remote.group.add(remote.head, remote.body, remote.hands[0], remote.hands[1], remote.bar);
 for (const a of remote.arms) remote.group.add(a[0], a[1]);
 
@@ -1037,7 +1118,7 @@ function setupConn(c) {
 }
 
 let vrButtonAdded = false;
-const HELP = 'VR: punch, block with your gloves, squeeze one GRIP to kick, squeeze BOTH grips up close to shoot a takedown (drop both hands to stuff theirs). Left stick walks, right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move';
+const HELP = 'VR: punch, block with your gloves, squeeze one GRIP to kick, to shoot a takedown squeeze BOTH grips while you really duck and step in (drop both hands to stuff theirs). When the fight goes to the mat, get on your knees. Left stick walks, right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move';
 function onConnected() { enterFight('Connected — press ENTER VR.  ' + HELP); }
 function enterFight(text) {
   connected = true;
@@ -1096,6 +1177,7 @@ function onData(d) {
 function reset() {
   hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false; remote.fall = 0; clearBlood();
   if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; bot.shot = 0; bot.tdAt = 0; }
+  hint(''); body.shootUntil = 0; body.wantStand = false;
   if (gnd.on) standUp();
   gnd.pending = gnd.incoming = null; gnd.cool = 0; ref.act = '';
   ignoreHpUntil = performance.now() + 500;      // ignore stale hp packets still in flight
@@ -1148,8 +1230,9 @@ for (const c of ctrls) {
     const now = performance.now(), o = ctrls[c === ctrls[0] ? 1 : 0];
     c.userData.sq = true; c.userData.sqAt = now;
     if (gnd.on) return;                          // on the ground the grips are for getting back up
-    if (o.userData.sq && now - o.userData.sqAt < 350 && tryTakedown()) {      // both grips together, up close: shoot for the legs
+    if (o.userData.sq && now - o.userData.sqAt < 350) {                       // both grips together: a shot at the legs, if my body really makes it
       if (kick.t >= 0 && !kick.hit) { kick.t = -1; kickLeg.visible = kickFoot.visible = false; stamina = Math.min(100, stamina + 15); }   // the first grip had started a kick: call it off
+      body.shootUntil = now + 700;                                             // I have this long to duck and drive in (or already have)
       return;
     }
     c.userData.glove.getWorldPosition(_kv);
@@ -1176,6 +1259,7 @@ window.__dbg.skip = s => { fightStart -= s * 1000; };
 window.__dbg.look =(y, p) => { yaw = y; pitch = p; };
 window.__dbg.setQuality = q => setQuality(q);
 window.__dbg.setFov = v => setFov(v);
+window.__dbg.ui = () => ({ hint: hintText, hintOn: hintMesh.visible, body: { standY: body.standY, shootUntil: body.shootUntil, wantStand: body.wantStand, kneeling: kneeling() }, bars: bars.map(b => b.state()) });
 window.__dbg.xr = () => ({ q3: Q3, fov, rate: xrRate, capped: rateCapped, quality, ctrls: ctrls.map(c => ({ hand: c.userData.hand, axes: c.userData.gp && c.userData.gp.axes ? c.userData.gp.axes.length : -1, buttons: c.userData.gp && c.userData.gp.buttons ? c.userData.gp.buttons.length : -1 })) });
 window.__dbg.hurt = v => { if (bot) bot.hp = v; };
 window.__dbg.td = () => tryTakedown();
@@ -1526,12 +1610,15 @@ function sprawling(vr) {                         // both hands dropped low: the 
 }
 function tryTakedown() {                         // I shoot: the other side answers whether it worked
   const now = performance.now();
-  if (!GROUND || !connected || koAt || resting || gnd.on || gnd.pending || gnd.incoming || now < gnd.cool || !remote.seen || remote.fall || !boxer.ready || stamina < 25) return false;
+  gnd.why = '';                                                              // if it does not happen, what to tell the player
+  if (!GROUND || !connected || koAt || resting || gnd.on || gnd.pending || gnd.incoming || now < gnd.cool || !remote.seen || remote.fall || !boxer.ready) return false;
+  if (stamina < 25) { gnd.why = 'TOO TIRED'; return false; }
   camera.getWorldPosition(_p);
   const dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz);
-  if (d > TD_RANGE || d < 0.2) return false;
+  if (d > TD_RANGE) { gnd.why = 'GET CLOSER'; return false; }
+  if (d < 0.2) return false;
   camera.getWorldDirection(_fwd);
-  if ((_fwd.x * dx + _fwd.z * dz) / d < 0.3) return false;                   // I have to be facing them
+  if ((_fwd.x * dx + _fwd.z * dz) / d < 0.3) { gnd.why = 'FACE THEM'; return false; }   // I have to be facing them
   stamina = Math.max(0, stamina - 30); staminaAt = now; gnd.cool = now + 4500;
   gnd.pending = { at: now, a: [r3(_p.x), r3(_p.z), r3(dx / d), r3(dz / d)] };   // where the clip is anchored: my spot, and the direction of the drive
   send({ t: 'td', a: gnd.pending.a });
@@ -1553,7 +1640,9 @@ function startGround(role, a) {
   let room = cageRoom(gnd.anchor, gnd.dir);
   if (room < 1.9) { gnd.anchor.addScaledVector(gnd.dir, room - 1.9); clampCage(gnd.anchor, CAGE_AP - 0.35); room = cageRoom(gnd.anchor, gnd.dir); }   // backed onto the fence: start a step further in
   gnd.k = Math.max(0.3, Math.min(0.75, (room / G_S - 0.6) / 3.03));
-  Object.assign(gnd, { on: true, role, t: 0, fixed: false, esc: 0, botEsc: 0, since: performance.now(), pitch: 0, ease: 0, yaw0: rig.rotation.y, pending: null, incoming: null });
+  Object.assign(gnd, { on: true, role, t: 0, fixed: false, esc: 0, botEsc: 0, since: performance.now(), pitch: 0, ease: 0, yaw0: rig.rotation.y, pending: null, incoming: null, refAt: 0, kneelAt: 0 });
+  body.shootUntil = 0; body.wantStand = false;
+  if (vr) hint('GET ON YOUR KNEES');                                        // stays up until I am down there
   // both of us slide from where we really are to where the clip starts
   const mine = role === 'top' ? gnd.offTop : gnd.offBot, theirs = role === 'top' ? gnd.offBot : gnd.offTop;
   gSample(role, 0); _gEye.set(0, 0.1 * G_S, 0.09 * G_S).applyQuaternion(gQ[3]).add(gP[1]);
@@ -1578,7 +1667,15 @@ function groundRig() {                           // my view: carried along the c
   _tiltQ.setFromAxisAngle(_gAxis, gnd.pitch);
   rig.quaternion.setFromAxisAngle(UP, gnd.yaw0 + (gnd.yaw1 - gnd.yaw0) * smooth(0, 0.7, gnd.t)).premultiply(_tiltQ);
   rig.position.copy(_gEye).sub(_gc.copy(camera.position).applyQuaternion(rig.quaternion));
-  if (gnd.t >= G_REF) { gnd.fixed = true; if (!renderer.xr.isPresenting) pitch = role === 'top' ? -0.45 : 0.3; }   // desktop: look at them
+  if (gnd.t >= G_REF) {                                                      // down: wait until I am really on my knees, then my own movement moves the view again
+    const now = performance.now(), vrNow = renderer.xr.isPresenting;
+    if (!gnd.refAt) gnd.refAt = now;
+    if (vrNow && kneeling() && headStill()) { if (!gnd.kneelAt) gnd.kneelAt = now; } else gnd.kneelAt = 0;   // down there and no longer sinking
+    if (!vrNow || (gnd.kneelAt && now - gnd.kneelAt > 200) || now - gnd.refAt > 5000) {   // five seconds is long enough to wait for someone who cannot kneel
+      gnd.fixed = true; if (hintText === 'GET ON YOUR KNEES') hint('');
+      if (!vrNow) pitch = role === 'top' ? -0.45 : 0.3;                       // desktop: look at them
+    }
+  }
 }
 function guardNear(hand, vr) {                   // is one of my gloves in the way of his punch right now?
   const g = remote.hands[hand].position;
@@ -1623,7 +1720,7 @@ function groundUpdate(dt, now, vr) {
   }
   gnd.ease = 1 - smooth(0, 0.4, gnd.t);
   groundRig();
-  if (over) return;
+  if (over) { if (hintText) hint(''); return; }
   if (gnd.t >= G_REF) {
     if (gnd.role === 'bot') {                                                // I am underneath: hold both grips to work back to my feet
       const holding = vr ? ctrls.every(c => c.userData.sq) : !!keys.KeyG;
@@ -1648,6 +1745,9 @@ function standUp() {                             // both back on their feet, fac
   _gs.copy(camera.position).applyQuaternion(rig.quaternion);
   rig.position.set(mine.x - _gs.x, 0, mine.z - _gs.z);
   if (bot) { bot.pos.set(theirs.x, 0, theirs.z); bot.atk = null; bot.shot = 0; bot.stun = Math.max(bot.stun, 0.8); bot.next = 1.5; }
+  if (renderer.xr.isPresenting && body.standY > 0.5 && camera.position.y < body.standY * 0.9) {   // still on my knees: say so, and give me a moment
+    body.wantStand = true; hint('STAND UP', '', 6); if (bot) bot.next = 3;
+  } else hint('');
   remote.seen = false;                                                       // the other body snaps to its feet instead of sliding there
   if (!koAt) refCall('up');
 }
@@ -1707,6 +1807,42 @@ function updateRef(dt) {
   poseFighter(ref, refHead, refQ, ref.yaw, refHands, null, 0, dt);
 }
 
+// ---------- the player's real body: usual eye height, ducking, driving forward, kneeling ----------
+const DUCK = 0.12, STEP = 0.15, KNEEL = 0.18;      // duck: share of my usual eye height I must drop to shoot. step: metres my head must travel toward them. kneel: the drop that counts as on my knees
+const body = { standY: 0, hist: [], shootUntil: 0, wantStand: false };
+function trackBody(now, dt, vr) {
+  if (!vr) { body.standY = 0; body.hist.length = 0; body.shootUntil = 0; return; }
+  const p = camera.position;                       // the headset in the play space: only real movement changes this (sticks move the rig)
+  if (!gnd.on && !body.wantStand) body.standY = p.y > body.standY ? p.y : Math.max(p.y, body.standY - dt * 0.02);   // follows me up at once and down slowly: my usual stance height
+  body.hist.push(now, p.x, p.y, p.z);
+  while (body.hist.length > 4 && now - body.hist[0] > 750) body.hist.splice(0, 4);
+}
+function kneeling() { return body.standY > 0.5 && camera.position.y < body.standY * (1 - KNEEL); }
+function headStill() {                             // has my head stopped going up or down? (compares with where it was about 0.2 s ago)
+  const h = body.hist, now = performance.now();
+  for (let i = h.length - 4; i >= 0; i -= 4) if (now - h[i] >= 180) return Math.abs(camera.position.y - h[i + 2]) < 0.03;
+  return false;
+}
+function shotMotion() {                            // how far I have ducked, and how far my head has driven toward them in the last 3/4 second
+  const p = camera.position, out = { duck: body.standY - p.y, step: 0 };
+  camera.getWorldPosition(_p);
+  const dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz) || 1;
+  for (let i = 0; i < body.hist.length; i += 4) {
+    _v.set(p.x - body.hist[i + 1], 0, p.z - body.hist[i + 3]).applyQuaternion(rig.quaternion);
+    out.step = Math.max(out.step, (_v.x * dx + _v.z * dz) / d);
+  }
+  return out;
+}
+function shootUpdate(now) {                        // both grips are squeezed: has my body followed?
+  if (!body.shootUntil) return;
+  const m = shotMotion(), ducked = m.duck >= DUCK * body.standY, drove = m.step >= STEP;
+  if (ducked && drove && tryTakedown()) { body.shootUntil = 0; return; }
+  if (now < body.shootUntil) return;
+  body.shootUntil = 0;                             // time is up: say what was missing
+  if (!connected || koAt || resting || gnd.on || gnd.pending || now < gnd.cool) return;
+  const why = !ducked ? 'DUCK DOWN' : !drove ? 'DRIVE FORWARD' : gnd.why;
+  if (why) card('NO TAKEDOWN', why, null, 1);
+}
 let turnArmed = true;
 function snapTurn(a) {                           // turn the play space about my head, so I stay where I am
   camera.getWorldPosition(_p);
@@ -1762,6 +1898,8 @@ renderer.setAnimationLoop(() => {
     }
   }
   desk[0].visible = desk[1].visible = !vr;
+  trackBody(now, dt, vr);
+  if (vr) shootUpdate(now);
   if (connected) groundPending(now, vr);
   if (gnd.on) groundUpdate(dt, now, vr);        // on the ground nobody walks: the clip places us
   else if (mx || mz) {
@@ -1836,9 +1974,10 @@ renderer.setAnimationLoop(() => {
       else poseFighter(me, _mp, _mq, _meul.setFromQuaternion(_mq, 'YXZ').y, myHands, kick.t >= 0 ? _mk : null, 0, dt);
     }
   }
-  remote.bar.setHp(remoteHp);
-  myBar.setHp(hp);
+  remote.bar.setHp(remoteHp); remote.bar.setLabel((CHARS[boxer.char] || CHARS[0]).name + (bot ? ' (BOT)' : ''));
+  myBar.setHp(hp); myBar.setLabel(CHARS[myChar].name);
   myBar.visible = connected;
+  for (const b of bars) b.tick(dt);
 
   // --- fight flow: walk-in, rounds, rests, finish ---
   let ko = connected && (hp <= 0 || remoteHp <= 0);
@@ -1994,7 +2133,9 @@ renderer.setAnimationLoop(() => {
   }
   let bo = koAt && hp <= 0 ? Math.min(0.8, (now - koAt) / 1500) : 0;   // knocked out: the lights go down
   if (now - gnd.blinkAt < 350) bo = Math.max(bo, 1 - (now - gnd.blinkAt) / 350);   // a blink as I am stood back up
-  const tn = vr && gnd.on && !gnd.fixed ? 0.9 : 0;                        // narrow the view while the takedown carries my head
+  const tn = vr && gnd.on && !gnd.fixed && gnd.t < G_REF ? 0.9 : 0;       // narrow the view while the takedown carries my head
+  if (body.wantStand && (!vr || camera.position.y > body.standY * 0.93 || !hintMesh.visible)) { body.wantStand = false; if (hintText === 'STAND UP') hint(''); }
+  if (hintMesh.visible) { const hs = 1 + 0.04 * Math.sin(now / 140); hintMesh.scale.set(hs, hs, 1); if (hintUntil && now > hintUntil) hint(''); }
   tunnel.material.opacity += (tn - tunnel.material.opacity) * Math.min(1, dt * 8); tunnel.visible = tunnel.material.opacity > 0.02;
   escBar.visible = gnd.on && gnd.role === 'bot' && gnd.t >= G_REF && !koAt; if (escBar.visible) escBar.setHp(gnd.esc * 100);
   blackout.visible = bo > 0.01; blackout.material.opacity = bo;
