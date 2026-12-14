@@ -20,6 +20,10 @@
   button.small { font-size: 17px; padding: 10px 18px; min-width: 0; background: linear-gradient(#3b7bd0, #1f4a8c); box-shadow: 0 4px 0 #12305c; }
   button.small:active { box-shadow: 0 1px 0 #12305c; }
   #botRow, #charRow { font-size: 15px; letter-spacing: 3px; opacity: .95; text-align: center; line-height: 2.7; }
+  button#careerBtn { background: linear-gradient(#f5bd45, #b57a12); box-shadow: 0 4px 0 #6d4a0d; color: #1a1205; font-size: 20px; padding: 12px 24px; }
+  button#careerBtn:active { box-shadow: 0 1px 0 #6d4a0d; }
+  #careerInfo { font-size: 13px; letter-spacing: 1px; line-height: 1.5; opacity: .85; max-width: 92vw; margin: 2px auto 0; }
+  button#careerReset { background: none; box-shadow: none; font-size: 12px; padding: 0 8px; min-width: 0; opacity: .6; text-decoration: underline; letter-spacing: 1px; }
   button.pick { background: linear-gradient(#5a606c, #2c3038); box-shadow: 0 4px 0 #17191d; min-width: 92px; }
   button.pick:active { box-shadow: 0 1px 0 #17191d; }
   button.pick.on { background: linear-gradient(#f5bd45, #b57a12); box-shadow: 0 4px 0 #6d4a0d; color: #1a1205; }
@@ -49,10 +53,14 @@
     <button class="small pick" data-char="2">MAXI</button>
   </div>
   <div id="choose"><button id="host">HOST</button> <button id="join">JOIN</button></div>
-  <div id="botRow">FIGHT A BOT<br>
+  <div id="botRow">CAREER<br>
+    <button class="small" id="careerBtn">START CAREER</button>
+    <div id="careerInfo"></div>
+    QUICK FIGHT AGAINST A BOT<br>
     <button class="small" data-bot="0">EASY</button>
     <button class="small" data-bot="1">NORMAL</button>
     <button class="small" data-bot="2">HARD</button>
+    <button id="careerReset" style="display:none">reset career</button>
   </div>
   <div id="bodyRow"><button class="small pick" id="bodyBtn">BODY TRACKING: ON</button></div>
   <div id="joinRow" style="display:none">
@@ -94,6 +102,30 @@ const ZMULT = { chin: 1.35, temple: 1.2, face: 1, forehead: 0.75, head: 0.7, liv
 const AREA_K = { head: 1, body: 1.3, legs: 2.2 };
 const myD = { head: 0, body: 0, legs: 0 }, oppD = { head: 0, body: 0, legs: 0 };
 let rockedUntil = 0, oppRocked = false, legWarned = false, lastHitAt = 0, slipAt = 0, dbgMouth = -1, heldUntil = 0;
+// career: a ladder of fighters, each with his own style, up to the title. char: which model. look: his colours. L: how he fights (see BOT_LEVELS; plus
+// kick: share of attacks that are kicks, lowKick: share of kicks at the legs, head: share of punches at the head, range: the distance he keeps,
+// low: how often his hands are down, counter: how often he answers a slip or a block at once, tough: share of my damage that gets through)
+const LADDER = [
+  { name: 'RAY', nick: 'THE ROOKIE', char: 1, look: null, tip: ['HE DROPS HIS HANDS.', 'AIM FOR THE CHIN.'],
+    L: { windup: 0.58, gap: [2.2, 3.4], dmg: 7, speed: 0.6, combo: 0.1, dodge: 0.08, td: 0.04, stuff: 0.1, esc: 9, cover: 0.25, low: 0.6 } },
+  { name: 'LEO', nick: 'LOW KICK', char: 0, look: { cloth: 'hue-rotate(120deg) saturate(1.1)' }, tip: ['HE KICKS YOUR LEGS FROM RANGE.', 'GET IN CLOSE, OR TAKE HIM DOWN.'],
+    L: { windup: 0.46, gap: [1.5, 2.5], dmg: 9, speed: 0.85, combo: 0.2, dodge: 0.2, td: 0.03, stuff: 0.2, esc: 7.5, cover: 0.4, kick: 0.7, lowKick: 0.75, range: 1.15 } },
+  { name: 'FANG', nick: 'THE BEAST', char: 2, look: null, tip: ['HE GOES FOR YOUR LEGS.', 'DROP BOTH HANDS TO SPRAWL.'],
+    L: { windup: 0.42, gap: [1.4, 2.4], dmg: 10, speed: 0.95, combo: 0.3, dodge: 0.2, td: 0.45, stuff: 0.75, esc: 4.5, cover: 0.6, kick: 0.1, range: 0.85 } },
+  { name: 'NICO', nick: 'THE GHOST', char: 1, look: { cloth: 'saturate(0) brightness(1.7)', skin: 0xdde4f2 }, tip: ['HE SLIPS AND HITS BACK.', 'DO NOT SWING WILD. GO TO THE BODY.'],
+    L: { windup: 0.33, gap: [1.6, 2.6], dmg: 12, speed: 1.1, combo: 0.5, dodge: 0.75, counter: 0.8, td: 0.05, stuff: 0.4, esc: 5.5, cover: 0.5, low: 0.2 } },
+  { name: 'DUKE', nick: 'THE TANK', char: 0, look: { cloth: 'saturate(0) brightness(0.45)', skin: 0xc79f8a }, tip: ['HE HITS HARD AND TAKES A LOT.', 'KEEP MOVING. KICK HIS LEGS.'],
+    L: { windup: 0.5, gap: [1.0, 1.8], dmg: 17, speed: 0.7, combo: 0.6, dodge: 0.05, td: 0.08, stuff: 0.5, esc: 5, cover: 0.6, tough: 0.65, head: 0.7, range: 0.85 } },
+  { name: 'SHADOW', nick: 'THE CHAMPION', char: 2, look: { skin: 0x3d3d50 }, tip: ['HE HOLDS THE BELT.', 'HE DOES EVERYTHING WELL.'],
+    L: { windup: 0.28, gap: [0.8, 1.5], dmg: 15, speed: 1.2, combo: 0.65, dodge: 0.55, counter: 0.4, td: 0.2, stuff: 0.6, esc: 4.5, cover: 0.7, tough: 0.85, kick: 0.3 } },
+];
+// rung: fights won on the way up (LADDER.length = I hold the belt). def: defences in a row. best: longest run of defences.
+// rival: who took the belt off me (ladder place + 1, 0 = nobody), rivalN: how good he was that night
+const career = { rung: 0, w: 0, l: 0, ko: 0, def: 0, best: 0, rival: 0, rivalN: 0 };
+try { const c = JSON.parse(localStorage.getItem('mmaCareer') || 'null'); if (c && typeof c === 'object') for (const k in career) if (Number.isFinite(c[k])) career[k] = Math.max(0, Math.floor(c[k])); } catch (e) {}
+career.rung = Math.min(career.rung, LADDER.length); career.rival = Math.min(career.rival, LADDER.length);
+let cf = null;                                    // the career fight in progress: { F: the ladder fighter, L, head, title, i, n }
+function champ() { return career.rung >= LADDER.length; }
 const rocks = (dmg, zone, headArea) => AREA[zone] === 'head' && (dmg >= 20 || (zone === 'chin' && dmg >= 15) || (headArea >= 70 && dmg >= 12));
 const maxStam = () => 100 - 40 * myD.body / 100;
 const c100 = v => Math.max(0, Math.min(100, +v || 0));
@@ -385,8 +417,8 @@ function drawScore() {                           // the big screens: both fighte
   g.fillStyle = '#b01818'; g.fillRect(0, 0, 512, 38);
   g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#ffffff'; g.font = 'italic 900 27px sans-serif'; g.fillText('VR MMA  ·  FIGHT NIGHT', 256, 28);
   g.font = '900 34px sans-serif';
-  g.textAlign = 'left'; g.fillStyle = '#6ea8ff'; g.fillText(CHARS[myChar].name, 26, 84);
-  g.textAlign = 'right'; g.fillStyle = '#ff6a5e'; g.fillText((CHARS[boxer.char] ? CHARS[boxer.char].name : 'OPPONENT') + (bot ? ' (BOT)' : ''), 486, 84);
+  g.textAlign = 'left'; g.fillStyle = '#6ea8ff'; g.fillText(CHARS[myChar].name + (champ() ? ' (C)' : ''), 26, 84);
+  g.textAlign = 'right'; g.fillStyle = '#ff6a5e'; g.fillText(oppLabel(), 486, 84);
   const bar = (x, v, colr, flip) => {
     const f = Math.max(0, Math.min(100, v)) / 100;
     g.fillStyle = '#2a0c0c'; g.fillRect(x, 98, 210, 20); g.fillStyle = colr; g.fillRect(flip ? x + 210 * (1 - f) : x, 98, 210 * f, 20);
@@ -655,7 +687,7 @@ const koTex = new THREE.CanvasTexture(cv);
 const koMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0),
   new THREE.MeshBasicMaterial({ map: koTex, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
 koMesh.position.set(0, 0.02, -1.5); koMesh.renderOrder = 999; koMesh.visible = false; camera.add(koMesh);
-let cardUntil = 0, pendingCard = null, cardFor = -1, slowUntil = 0;
+let cardUntil = 0, pendingCard = null, cardFor = -1, slowUntil = 0, cardFoot = '';
 function card(big, sub, rows, secs) {            // centre card: round calls (fade after `secs`), results with a stats table (stay up)
   window.__dbg.lastCard = big + '|' + (sub || '');
   ctx.clearRect(0, 0, 1024, 640);
@@ -670,7 +702,7 @@ function card(big, sub, rows, secs) {            // centre card: round calls (fa
   ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(big, 512, y);
   ctx.fillStyle = rows ? '#ff3b2f' : '#ffffff'; ctx.fillText(big, 512, y);
   if (sub) {
-    ctx.font = 'bold 44px sans-serif'; ctx.lineWidth = 8; ctx.strokeText(sub, 512, y + 72);
+    ctx.font = 'bold ' + (sub.length > 27 ? 36 : 44) + 'px sans-serif'; ctx.lineWidth = 8; ctx.strokeText(sub, 512, y + 72);
     ctx.fillStyle = rows ? '#ffffff' : '#ffd24a'; ctx.fillText(sub, 512, y + 72);
   }
   if (rows) {
@@ -681,12 +713,31 @@ function card(big, sub, rows, secs) {            // centre card: round calls (fa
       ctx.fillStyle = '#6ea8ff'; ctx.textAlign = 'right'; ctx.fillText(String(r[1]), 330, yy);
       ctx.fillStyle = '#ff7a6e'; ctx.textAlign = 'left'; ctx.fillText(String(r[2]), 694, yy);
     });
-    ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('trigger / click for a rematch', 512, 594);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(cardFoot || 'trigger / click for a rematch', 512, 594);
   }
   koTex.needsUpdate = true; koMesh.visible = true; koMesh.material.opacity = 1;
   cardUntil = secs ? performance.now() + secs * 1000 : 0;
 }
 const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+function introCard(c, secs) {                    // career: who is in the other corner tonight, and how he fights
+  window.__dbg.lastCard = c.head + '|' + c.F.name;
+  ctx.clearRect(0, 0, 1024, 640);
+  ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  ctx.fillStyle = 'rgba(6,7,11,0.88)'; ctx.fillRect(112, 50, 800, 520);
+  ctx.fillStyle = c.title || champ() ? '#d9a521' : '#b01818'; ctx.fillRect(112, 50, 800, 10);
+  ctx.font = 'bold 40px sans-serif'; ctx.fillStyle = '#ffd24a'; ctx.fillText(c.head, 512, 125);
+  const fit = (text, px) => { do ctx.font = 'italic 900 ' + px + 'px sans-serif'; while (ctx.measureText(text).width > 740 && (px -= 4) > 24); };
+  fit(c.F.name, 128); ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(c.F.name, 512, 250);
+  ctx.fillStyle = '#ffffff'; ctx.fillText(c.F.name, 512, 250);
+  const nick = '"' + c.F.nick + '"' + (c.title && !/CHAMPION/.test(c.F.nick) ? '  ·  CHAMPION' : '');
+  fit(nick, 52); ctx.fillStyle = '#ff3b2f'; ctx.fillText(nick, 512, 322);
+  ctx.font = 'bold 34px sans-serif'; ctx.fillStyle = '#e3e8f2';
+  c.F.tip.forEach((l, i) => ctx.fillText(l, 512, 408 + i * 48));
+  ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = '#9aa3b5'; ctx.fillText('YOUR RECORD   ' + career.w + ' – ' + career.l + (champ() ? '   ·   YOU HOLD THE BELT' : ''), 512, 536);
+  koTex.needsUpdate = true; koMesh.visible = true; koMesh.material.opacity = 1;
+  cardUntil = performance.now() + secs * 1000;
+  say(c.head + '. ' + c.F.name + ', ' + c.F.nick.toLowerCase() + '.');
+}
 
 // fight statistics and the judges
 const stats = { rounds: [] };
@@ -694,7 +745,8 @@ let lastOut = { damage: 0, head: false }, lastIn = { damage: 0, head: false };
 function newStats() { stats.rounds = [0, 1, 2].map(() => ({ dealt: 0, taken: 0, landed: 0, absorbed: 0, blocked: 0, stuffed: 0 })); }
 newStats();
 function curRound() { return stats.rounds[Math.max(0, Math.min(2, Math.floor((performance.now() - fightStart) / 1000 / (ROUND_S + REST_S))))]; }
-const oppName = () => bot ? 'BOT' : 'OPPONENT';
+const oppName = () => cf ? cf.F.name : bot ? 'BOT' : 'OPPONENT';
+function oppLabel() { return cf ? cf.F.name + (remote.champ ? ' (C)' : '') : (CHARS[boxer.char] ? CHARS[boxer.char].name : 'OPPONENT') + (bot ? ' (BOT)' : remote.champ ? ' (C)' : ''); }   // (C): he holds the belt
 function statRows() {
   const t = { dealt: 0, taken: 0, landed: 0, absorbed: 0, blocked: 0, stuffed: 0 };
   for (const r of stats.rounds) for (const k in t) t[k] += r[k];
@@ -867,10 +919,31 @@ const CHARS = [
   { name: 'PIG', file: 'models/fighter_remy.glb' },
   { name: 'MAXI', file: 'models/fighter_wolf.glb', eye: [0.03, 0.075, 0.1] },
 ];
-let myChar = 0, remoteChar = -1;
+let myChar = 0, remoteChar = -1, remoteLook = null;
 try { myChar = Math.max(0, Math.min(CHARS.length - 1, parseInt(localStorage.getItem('mmaChar') || '0', 10) || 0)); } catch (e) {}
 window.__dbg = { scene, camera, rig, remote, boxer, me, ref, gloves, renderer, key };
 
+let gloveKinds = null;
+function dressGloves() {                         // mine are blue, the other corner's red; whoever holds the belt wears gold
+  if (!gloveKinds) return;
+  gloves.forEach((gl, i) => {                    // the first four are mine (controllers + desktop)
+    const k = i < 4 ? (champ() ? 'gold' : 'blue') : (remote.champ ? 'gold' : 'red');
+    if (gl.userData.kind === k) return;
+    gl.userData.kind = k; gl.clear(); gl.add(gloveKinds[k].clone());
+  });
+}
+function hueTex(src, filter, size, tint) {       // a re-coloured copy of a texture. filter: a canvas filter. tint: [r, g, b] to paint every pixel in, keeping its brightness
+  const img = src.image, w = size || Math.min(1024, img.width || 1024), h = size || Math.min(1024, img.height || 1024);
+  const cvs = document.createElement('canvas'); cvs.width = w; cvs.height = h;
+  const c2 = cvs.getContext('2d'); if (filter) c2.filter = filter; c2.drawImage(img, 0, 0, w, h);
+  if (tint) {
+    const id = c2.getImageData(0, 0, w, h), d = id.data;
+    for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i + 1], d[i + 2]); d[i] = Math.min(255, v * tint[0]); d[i + 1] = Math.min(255, v * tint[1]); d[i + 2] = Math.min(255, v * tint[2]); }
+    c2.putImageData(id, 0, 0);
+  }
+  const t = new THREE.CanvasTexture(cvs); t.flipY = src.flipY; t.colorSpace = src.colorSpace; t.wrapS = src.wrapS; t.wrapT = src.wrapT;
+  return t;
+}
 loader.load('models/boxing_glove.glb', g => {
   const inner = g.scene;
   const box = new THREE.Box3().setFromObject(inner), size = box.getSize(new THREE.Vector3());
@@ -878,17 +951,16 @@ loader.load('models/boxing_glove.glb', g => {
   const fit = new THREE.Group(); fit.add(inner); fit.scale.setScalar(GLOVE_LEN / Math.max(size.x, size.y, size.z));
   inner.traverse(o => { if (o.isMesh) o.castShadow = true; });
   const oriented = new THREE.Group(); oriented.add(fit); oriented.rotation.copy(GLOVE_ROT);
-  const blue = oriented.clone();                 // my gloves are the blue corner: same model, hue-shifted texture
-  blue.traverse(o => {
-    if (!o.isMesh || !o.material.map || !o.material.map.image) return;
-    try {
-      const src = o.material.map, cvs = document.createElement('canvas'); cvs.width = cvs.height = 1024;
-      const c2 = cvs.getContext('2d'); c2.filter = 'hue-rotate(225deg) saturate(1.15)'; c2.drawImage(src.image, 0, 0, 1024, 1024);
-      const t = new THREE.CanvasTexture(cvs); t.flipY = src.flipY; t.colorSpace = src.colorSpace; t.wrapS = src.wrapS; t.wrapT = src.wrapT;
-      o.material = o.material.clone(); o.material.map = t;
-    } catch (e) {}
-  });
-  gloves.forEach((gl, i) => { gl.clear(); gl.add((i < 4 ? blue : oriented).clone()); });   // first four are mine (controllers + desktop)
+  const shifted = (filter, tint) => {            // the same model with a re-coloured texture
+    const c = oriented.clone();
+    c.traverse(o => {
+      if (!o.isMesh || !o.material.map || !o.material.map.image) return;
+      try { const t = hueTex(o.material.map, filter, 1024, tint); o.material = o.material.clone(); o.material.map = t; } catch (e) {}
+    });
+    return c;
+  };
+  gloveKinds = { red: oriented, blue: shifted('hue-rotate(225deg) saturate(1.15)'), gold: shifted('', [1.12, 0.86, 0.2]) };
+  dressGloves();
 }, undefined, () => {});
 
 const skinMats = [], faceMarks = [], bodyMarks = [], legMarks = [];
@@ -990,10 +1062,30 @@ function rigFighter(F, m, opts = {}) {
   F.ready = true;
 }
 const charTpl = CHARS.map(() => null);
+const lookMats = new Map();
+function dressed(m, look) {                      // a ladder fighter's own colours: re-coloured shorts, a tint on his skin or fur
+  if (!look) return m;
+  m.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const nm = o.material.name || '', cloth = !!look.cloth && /Bottom|Top|Shoes/.test(nm), skin = look.skin != null && /Body|Material\.001/.test(nm);
+    if (!cloth && !skin) return;
+    const key = o.material.uuid + '|' + (cloth ? look.cloth : look.skin);
+    let mat = lookMats.get(key);
+    if (!mat) {
+      mat = o.material.clone();
+      if (cloth) { try { if (mat.map && mat.map.image) mat.map = hueTex(mat.map, look.cloth); } catch (e) {} }
+      else mat.color.set(look.skin);
+      lookMats.set(key, mat);
+    }
+    o.material = mat;
+  });
+  return m;
+}
 function applyChars() {                          // (re)build whichever bodies are waiting for their model
   if (me.char !== myChar && charTpl[myChar]) { me.char = myChar; rigFighter(me, cloneSkinned(charTpl[myChar]), { isMe: true }); }
   const rc = remoteChar < 0 ? (myChar + 1) % CHARS.length : remoteChar;
-  if (boxer.char !== rc && charTpl[rc]) { boxer.char = rc; rigFighter(boxer, cloneSkinned(charTpl[rc])); if (boxer.ready) buildFaceMarks(); }
+  const lk = remoteLook ? JSON.stringify(remoteLook) : '';
+  if ((boxer.char !== rc || (boxer.look || '') !== lk) && charTpl[rc]) { boxer.char = rc; boxer.look = lk; rigFighter(boxer, dressed(cloneSkinned(charTpl[rc]), remoteLook)); if (boxer.ready) buildFaceMarks(); }
   if (!ref.ready && !ref.tried && charTpl[1]) {  // the referee: the same man as PIG, in black
     ref.tried = true;
     const m = cloneSkinned(charTpl[1]);
@@ -1358,7 +1450,7 @@ function onData(d) {
   if (d.t === 's') {
     remote.target = d;
     remote.mouthT = Math.max(0, Math.min(1, +d.m || 0));
-    if (!bot) { if (Array.isArray(d.d)) { oppD.head = c100(d.d[0]); oppD.body = c100(d.d[1]); oppD.legs = c100(d.d[2]); } oppRocked = !!d.rk; }
+    if (!bot) { if (Array.isArray(d.d)) { oppD.head = c100(d.d[0]); oppD.body = c100(d.d[1]); oppD.legs = c100(d.d[2]); } oppRocked = !!d.rk; if (!!remote.champ !== !!d.ch) { remote.champ = !!d.ch; dressGloves(); } }
     if (!bot && Number.isInteger(d.c) && d.c >= 0 && d.c < CHARS.length && d.c !== remoteChar) { remoteChar = d.c; applyChars(); }
     if (!isHost && typeof d.el === 'number' && Math.abs((now - fightStart) - d.el) > 300) fightStart = now - d.el;
     if (now > ignoreHpUntil && typeof d.hp === 'number') remoteHp = d.hp;
@@ -1413,7 +1505,7 @@ function reset() {
   if (gnd.on) standUp();
   gnd.pending = gnd.incoming = null; gnd.cool = 0; ref.act = '';
   ignoreHpUntil = performance.now() + 500;      // ignore stale hp packets still in flight
-  fightStart = performance.now() + 3500;         // a few seconds to square up before the first bell
+  fightStart = performance.now() + (cf ? 7500 : 3500);   // a few seconds to square up before the first bell (longer in a career fight: there is a card to read)
   lastPhase = ''; resting = true; stamina = 100; vig = 0;
   cardUntil = 0; pendingCard = null; cardFor = -1; slowUntil = 0; newStats();
   lastOut = { damage: 0, head: false }; lastIn = { damage: 0, head: false }; stats.slips = 0;
@@ -1421,7 +1513,7 @@ function reset() {
 }
 
 function tryRestart() {
-  if (koAt && performance.now() - koAt > 2600) { send({ t: 'restart' }); reset(); return true; }
+  if (koAt && performance.now() - koAt > 2600) { if (cf) careerSetup(); send({ t: 'restart' }); reset(); return true; }
   return false;
 }
 
@@ -1481,11 +1573,13 @@ const BOT_LEVELS = [
   { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9, combo: 0.4, dodge: 0.3, td: 0.12, stuff: 0.35, esc: 6.5, cover: 0.5 },
   { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2, combo: 0.65, dodge: 0.55, td: 0.18, stuff: 0.55, esc: 4.5, cover: 0.7 },
 ];
+const makeBot = L => ({ L, pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0, rock: 0, mouth: 0, held: 0, d: { head: 0, body: 0, legs: 0 } });
 function startBot(level) {
   audio();
-  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0, rock: 0, mouth: 0, held: 0, d: { head: 0, body: 0, legs: 0 } };
+  cf = null; cardFoot = ''; remote.champ = false; dressGloves();
+  bot = makeBot(BOT_LEVELS[level]);
   isHost = true;
-  remoteChar = (myChar + 1 + Math.floor(Math.random() * (CHARS.length - 1))) % CHARS.length; applyChars();   // the bot is never the fighter I picked
+  remoteLook = null; remoteChar = (myChar + 1 + Math.floor(Math.random() * (CHARS.length - 1))) % CHARS.length; applyChars();   // the bot is never the fighter I picked
   enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
 }
 window.__dbg.skip = s => { fightStart -= s * 1000; };
@@ -1508,10 +1602,68 @@ window.__dbg.mouth = v => { dbgMouth = v; };
 window.__dbg.net = () => ({ connected, isHost, open: !!(conn && conn.open), call: !!voice.call, callOpen: !!(voice.call && voice.call.open), voiceOn: voice.on, real: voice.real, remoteM: remote.mouthT, ex: !!boxer.ex, hasX: !!(remote.target && remote.target.x) });
 window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, quality, stats, faceMarks: faceMarks.length, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
 for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
+// ---------- career ----------
+const scaled = (L, k) => Object.assign({}, L, { dmg: L.dmg * k, speed: L.speed * Math.min(1.4, k), windup: L.windup / Math.min(1.5, k), gap: [L.gap[0] / k, L.gap[1] / k],
+  tough: (L.tough || 1) / k, dodge: Math.min(0.85, L.dodge * k), stuff: Math.min(0.9, L.stuff * k) });   // the same man on a better night
+function careerNext() {                          // who is next, and what the fight is for
+  const N = LADDER.length;
+  if (champ()) { const n = career.def, i = (n * 5 + 3) % N; return { F: LADDER[i], L: scaled(LADDER[i].L, 1 + 0.07 * (n + 1)), head: 'TITLE DEFENCE ' + (n + 1), title: false, i, n: n + 1 }; }   // challengers get better every time
+  if (career.rung === N - 1 && career.rival) { const i = career.rival - 1; return { F: LADDER[i], L: scaled(LADDER[i].L, 1 + 0.07 * career.rivalN), head: 'TITLE FIGHT', title: true, i, n: 0 }; }   // the man who took my belt has it now
+  const F = LADDER[career.rung];
+  return { F, L: F.L, head: career.rung === N - 1 ? 'TITLE FIGHT' : 'FIGHT ' + (career.rung + 1) + ' OF ' + N, title: career.rung === N - 1, i: career.rung, n: 0 };
+}
+function careerSetup() {                         // put the next man in the other corner
+  cf = careerNext(); cardFoot = '';
+  if (bot) bot.L = cf.L; else bot = makeBot(cf.L);
+  remoteChar = cf.F.char; remoteLook = cf.F.look || null; applyChars();
+  remote.champ = cf.title; dressGloves();
+}
+function startCareer() {
+  audio(); careerSetup(); isHost = true;
+  enterFight('Career, ' + cf.head.toLowerCase() + ': ' + cf.F.name + ' "' + cf.F.nick + '" — press ENTER VR.  ' + HELP);
+}
+function careerResult(res, ko) {                 // a career fight is over: up the ladder, win or lose the belt, save it
+  cardFoot = '';
+  if (!cf) return {};
+  const was = champ(), out = {};
+  if (res > 0) {
+    career.w++; if (ko) career.ko++;
+    if (was) { career.def++; career.best = Math.max(career.best, career.def); out.tag = 'AND STILL CHAMPION'; out.say = 'And still champion!'; }
+    else { career.rung++; if (champ()) { career.rival = career.rivalN = 0; out.tag = 'AND NEW CHAMPION'; out.say = 'And new champion!'; } }
+    const nx = careerNext();
+    cardFoot = champ() && !was ? 'trigger / click to defend your belt' : 'trigger / click  ·  next: ' + nx.F.name + ' "' + nx.F.nick + '"';
+  } else if (res < 0) {
+    career.l++;
+    if (was) { career.rung = LADDER.length - 1; career.rival = cf.i + 1; career.rivalN = cf.n; career.def = 0; out.tag = 'YOU LOST THE BELT'; out.say = 'You lose. The belt has a new owner.'; cardFoot = 'trigger / click to win it back'; }
+    else cardFoot = 'trigger / click to try again';
+  } else cardFoot = 'trigger / click to fight him again';
+  saveCareer();
+  remote.champ = !champ() && (cf.title || was); dressGloves();   // the belt, and the gold gloves, go to whoever just won it
+  return out;
+}
+function saveCareer() { try { localStorage.setItem('mmaCareer', JSON.stringify(career)); } catch (e) {} careerInfo(); }
+function careerInfo() {                          // the menu: where my career stands
+  const nx = careerNext(), fresh = !career.w && !career.l && !career.rung;
+  $('careerBtn').textContent = champ() ? 'DEFEND YOUR BELT' : fresh ? 'START CAREER' : nx.title ? 'FIGHT FOR THE BELT' : 'CONTINUE CAREER';
+  $('careerInfo').textContent = fresh ? 'Six fighters, each with his own style. Beat them all to win the belt.'
+    : (champ() ? 'CHAMPION · ' : '') + nx.head + ': ' + nx.F.name + ' "' + nx.F.nick + '" · record ' + career.w + '–' + career.l + (career.best ? ' · best run: ' + career.best + (career.best === 1 ? ' defence' : ' defences') : '');
+  const r = $('careerReset'); r.style.display = fresh ? 'none' : ''; r.textContent = 'reset career'; r.dataset.sure = '';
+}
+$('careerBtn').onclick = startCareer;
+$('careerReset').onclick = e => {                // two clicks, so it cannot happen by accident
+  const r = e.currentTarget;
+  if (!r.dataset.sure) { r.dataset.sure = '1'; r.textContent = 'click again to wipe your career'; return; }
+  for (const k in career) career[k] = 0;
+  saveCareer(); dressGloves();
+};
+careerInfo();
+window.__dbg.career = () => ({ career: Object.assign({}, career), champ: champ(), cf: cf && { name: cf.F.name, head: cf.head, title: cf.title, L: cf.L }, foot: cardFoot, look: boxer.look, char: boxer.char, gloves: gloves.map(g => g.userData.kind), oppChamp: !!remote.champ });
+window.__dbg.setCareer = o => { Object.assign(career, o); saveCareer(); dressGloves(); };
 function botReceive(msg) {                        // what the bot does with the messages I would send a human
   if (msg.t === 'td') { bot.tdAt = performance.now() + 420; return; }      // he needs a moment to react to my shot
+  if (msg.t === 'block') { if (bot.L.counter && !bot.atk && Math.random() < bot.L.counter) bot.next = Math.min(bot.next, 0.35); return; }   // a counter-puncher answers what he blocks
   if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
-  bot.hp = Math.max(0, bot.hp - msg.damage);
+  bot.hp = Math.max(0, Math.round(bot.hp - msg.damage * (bot.L.tough || 1)));                               // a tough one soaks some of it up
   const zone = AREA[msg.z] ? msg.z : (msg.head ? 'head' : 'body'), ar = AREA[zone], tNow = performance.now();
   bot.d[ar] = Math.min(100, bot.d[ar] + msg.damage * AREA_K[ar]);
   if (gnd.on) gnd.botEsc -= 0.5;                                 // every clean shot keeps him down a little longer
@@ -1566,7 +1718,7 @@ function updateBot(dt, vr) {
   }
   const sh = bot.shot ? Math.min(1, bot.shot / 0.3) : 0;
   if (alive && !bot.atk && tNow >= bot.held) {                    // footwork: hold punching range, circle a little (not while I have hold of his legs)
-    let v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) * (1 - 0.55 * bot.d.legs / 100) - (bot.stun ? 0.8 : 0);   // hurt, or kicked in the legs: slower on his feet
+    let v = Math.max(-1, Math.min(1, (dist - (L.range || 0.95)) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) * (1 - 0.55 * bot.d.legs / 100) - (bot.stun ? 0.8 : 0);   // hurt, or kicked in the legs: slower on his feet
     const low = vr && body.standY > 0.5 && camera.position.y < body.standY - 0.2;   // I have really changed level to go for his legs: he is slow to back out of it
     if (low && v < 0) v *= 0.15;
     const c = Math.sin(tNow / 1700) * (low ? 0.08 : 0.25);
@@ -1588,13 +1740,14 @@ function updateBot(dt, vr) {
       const duck = Math.random() < 0.35;
       bot.slip = { t: 0, dur: react ? 0.45 : 0.7, x: duck ? 0 : (Math.random() < 0.5 ? -0.2 : 0.2), y: duck ? 0.3 : 0.1 };
       bot.idleT = 1.5 + Math.random() * 3;
+      if (react && L.counter && Math.random() < L.counter) bot.next = Math.min(bot.next, 0.3);              // a counter-puncher slips and fires straight back
     }
   }
   const se = bot.slip ? Math.sin(Math.PI * bot.slip.t / bot.slip.dur) : 0, sx = bot.slip ? bot.slip.x * se : 0;
   _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 230) * 0.022 - lean * 0.05 - (bot.slip ? bot.slip.y * se : 0) - 0.5 * sh, bot.pos.z)
      .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1 + 0.2 * sh).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
   bot.guardT -= dt;                                               // guard: mostly high, sometimes low
-  if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
+  if (bot.guardT <= 0) { bot.low = Math.random() < (L.low == null ? 0.35 : L.low); bot.guardT = 1.5 + Math.random() * 2.5; }
   bot.mouth = Math.max(0, bot.mouth - dt * 3);
   const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0) - 0.3 * sh - (tNow < bot.rock ? 0.26 : 0);   // hurt: the hands start to drop; rocked: they drop a lot
   _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
@@ -1604,15 +1757,15 @@ function updateBot(dt, vr) {
     _gq[i].setFromAxisAngle(UP, bot.yaw).multiply(_guardTilt);
   }
   if (alive && !bot.stun && !bot.atk && !bot.shot && tNow >= bot.held) {
-    if (dist < 1.3) bot.next -= dt;
+    if (dist < (L.range || 0.95) + 0.35) bot.next -= dt;
     if (bot.next <= 0 && GROUND && boxer.ready && tNow > gnd.cool && dist < 1.25 && Math.random() < L.td) {   // sometimes he shoots a takedown instead
       bot.shot = 0.001; bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]) + 1;
       card('SPRAWL!', vr ? 'DROP BOTH HANDS' : 'HOLD C', null, 0.6); buzz(0, 0.6, 120); buzz(1, 0.6, 120);
     }
     if (bot.next <= 0) {                                          // pick an attack; it aims at where I am NOW, so I can slip it
-      const kickIt = Math.random() < 0.25, head = !kickIt && Math.random() < 0.55;
+      const kickIt = Math.random() < (L.kick == null ? 0.25 : L.kick) * (dist < 0.8 ? 0.4 : 1), head = !kickIt && Math.random() < (L.head || 0.55);   // right in close there is no room to kick
       const target = _p.clone();
-      if (!head) target.y -= kickIt ? (Math.random() < 0.5 ? 0.5 : 1.0) : 0.45;
+      if (!head) target.y -= kickIt ? (Math.random() < (L.lowKick == null ? 0.5 : L.lowKick) ? 1.0 : 0.5) : 0.45;
       const style = kickIt ? 0 : pickStyle(head);
       if (style === 2) target.y -= 0.1;                            // uppercut goes for the chin
       bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, tl: rig.worldToLocal(target.clone()), h0: camera.position.clone(), head, done: false, style };
@@ -2364,8 +2517,8 @@ renderer.setAnimationLoop(() => {
     }
   }
   if (bot) { oppD.head = bot.d.head; oppD.body = bot.d.body; oppD.legs = bot.d.legs; oppRocked = now < bot.rock && bot.hp > 0; }
-  remote.bar.setHp(remoteHp); remote.bar.setLabel((CHARS[boxer.char] || CHARS[0]).name + (bot ? ' (BOT)' : '') + (oppRocked && remoteHp > 0 ? '  ROCKED' : ''));
-  myBar.setHp(hp); myBar.setLabel(CHARS[myChar].name + (voice.muted ? '  MIC OFF' : ''));
+  remote.bar.setHp(remoteHp); remote.bar.setLabel(oppLabel() + (oppRocked && remoteHp > 0 ? '  ROCKED' : ''));
+  myBar.setHp(hp); myBar.setLabel(CHARS[myChar].name + (champ() ? ' (C)' : '') + (voice.muted ? '  MIC OFF' : ''));
   myBar.visible = connected;
   for (const b of bars) b.tick(dt);
   voiceLevel(dt);
@@ -2383,11 +2536,13 @@ renderer.setAnimationLoop(() => {
       const won = hp > 0, fin = won ? lastOut : lastIn;
       const rn = Math.min(ROUNDS, Math.floor(Math.max(0, el) / cyc) + 1), into = Math.max(0, Math.min(ROUND_S, el - (rn - 1) * cyc));
       if (boxer.ready) boxer.fallRoll = Math.random() < 0.5 ? -0.25 : 0.25;
-      bell(3); say(won ? 'Knockout! You win!' : 'Knockout. You lose.'); cheer(0.35, 5); refCall('stop');
-      pendingCard = [fin.head && fin.damage >= 16 ? 'KO' : 'TKO', (won ? 'YOU WIN' : 'YOU LOSE') + '  ·  ROUND ' + rn + '  ' + fmt(into), statRows()];
+      const cr = careerResult(won ? 1 : -1, true);
+      bell(3); say(cr.say ? (won ? 'Knockout! ' : 'Knockout. ') + cr.say : won ? 'Knockout! You win!' : 'Knockout. You lose.'); cheer(cr.tag && won ? 0.6 : 0.35, 5); refCall('stop');
+      pendingCard = [fin.head && fin.damage >= 16 ? 'KO' : 'TKO', (cr.tag || (won ? 'YOU WIN' : 'YOU LOSE')) + '  ·  ROUND ' + rn + '  ' + fmt(into), statRows()];
     } else if (el < 0) {                          // walk-in: a few seconds before the first bell
       resting = true;
-      if (lastPhase !== 'i') { lastPhase = 'i'; card('ROUND 1', 'GET READY', null, 2.6); say('Round one'); }
+      if (cf && el < -2.8) { if (lastPhase !== 'c') { lastPhase = 'c'; introCard(cf, -el - 2.8); } }     // career: first, who I am fighting
+      else if (lastPhase !== 'i') { lastPhase = 'i'; card('ROUND 1', 'GET READY', null, 2.6); say('Round one'); }
       setBoard('ROUND 1   ' + fmt(ROUND_S));
     } else {                                      // 3 rounds with a rest between; no finish = the judges' scorecards
       const rnd = Math.floor(el / cyc), into = el - rnd * cyc;
@@ -2395,9 +2550,9 @@ renderer.setAnimationLoop(() => {
       const phase = rnd + (resting ? 'r' : 'f');
       if (phase !== lastPhase) {
         if (el >= ROUNDS * cyc - REST_S) {
-          const j = judge();
-          koAt = now; bell(3); say('It goes to the judges. ' + (j.res > 0 ? 'You win!' : j.res < 0 ? 'You lose.' : 'It is a draw.')); cheer(0.25, 4);
-          card(j.big, j.sub, j.rows); refCall('win');
+          const j = judge(), cr = careerResult(j.res, false);
+          koAt = now; bell(3); say('It goes to the judges. ' + (cr.say || (j.res > 0 ? 'You win!' : j.res < 0 ? 'You lose.' : 'It is a draw.'))); cheer(cr.tag && j.res > 0 ? 0.5 : 0.25, 4);
+          card(j.big, cr.tag || j.sub, j.rows); refCall('win');
         } else if (resting) {                     // end of round: bell, both corners recover a little
           const r = stats.rounds[Math.min(ROUNDS - 1, rnd)];
           bell(2); say('End of round ' + (rnd + 1)); cheer(0.1, 2); hp = Math.min(100, hp + 15); if (bot) bot.hp = Math.min(100, bot.hp + 15);
@@ -2517,7 +2672,7 @@ renderer.setAnimationLoop(() => {
     const li = ctrls[1].userData.hand === 'left' ? 1 : 0;       // send hands by real handedness so arms attach correctly
     const kp = kick.t >= 0 ? [r3(kick.pos.x), r3(kick.pos.y), r3(kick.pos.z), kick.side] : undefined;
     const msg = { t: 's', c: myChar, el: Math.round(now - fightStart), k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp,
-      m: Math.round(voice.level * 20) / 20, d: [Math.round(myD.head), Math.round(myD.body), Math.round(myD.legs)], rk: now < rockedUntil ? 1 : 0 };   // mouth, damage per area, rocked
+      m: Math.round(voice.level * 20) / 20, d: [Math.round(myD.head), Math.round(myD.body), Math.round(myD.legs)], rk: now < rockedUntil ? 1 : 0, ch: champ() ? 1 : 0 };   // mouth, damage per area, rocked, champion
     if (bodyEx.on) msg.x = bodyEx.a.map(r3);                    // tracked hips, knees, feet and elbows
     send(msg);
   }
