@@ -322,8 +322,8 @@ stamBar.children[0].material.color.set(0x332a00); stamBar.children[1].material.c
 // red vignette at the edge of vision: pulses when I am hit and throbs when my health is low
 const vgCv = document.createElement('canvas'); vgCv.width = vgCv.height = 256;
 {
-  const g = vgCv.getContext('2d'), grd = g.createRadialGradient(128, 128, 50, 128, 128, 150);
-  grd.addColorStop(0, 'rgba(160,0,0,0)'); grd.addColorStop(0.55, 'rgba(160,0,0,0.25)'); grd.addColorStop(1, 'rgba(120,0,0,1)');
+  const g = vgCv.getContext('2d'), grd = g.createRadialGradient(128, 128, 35, 128, 128, 135);
+  grd.addColorStop(0, 'rgba(170,0,0,0)'); grd.addColorStop(0.4, 'rgba(170,0,0,0.35)'); grd.addColorStop(1, 'rgba(120,0,0,1)');
   g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
 }
 const vignette = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(vgCv), transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false, opacity: 0 }));
@@ -506,8 +506,10 @@ loader.load('models/animated_boxer.glb', g => {
   boxer.hipsPos0 = B.Hips.position.clone();
   boxer.driven = Object.values(B).map(b => ({ b, q: b.quaternion.clone() }));
   boxer.maxHeadY = 1.55;
-  boxer.spine = bone('Spine1') || bone('Spine');
-  if (boxer.spine) boxer.driven.push({ b: boxer.spine, q: boxer.spine.quaternion.clone() });
+  boxer.spineBones = ['Spine', 'Spine1', 'Spine2'].map(bone).filter(Boolean);
+  boxer.neck = bone('Neck');
+  for (const b of [...boxer.spineBones, boxer.neck]) if (b) boxer.driven.push({ b, q: b.quaternion.clone() });
+  boxer.bodyYaw = null; boxer.anchor = new THREE.Vector3(); boxer.anchorInit = false;
   boxer.steps = [0, 1].map(() => ({ p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), t: -1, init: false }));
   boxer.lastStep = 1;
   B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01);   // bare hands are hidden inside the gloves
@@ -544,23 +546,60 @@ const _footL = new THREE.Vector3(), _footR = new THREE.Vector3(), _yawQ = new TH
 const _wr = new THREE.Vector3();
 function wristOf(glove) { return _wr.set(0, 0, 0.1).applyQuaternion(glove.quaternion).add(glove.position); }   // hand sits in the cuff
 const _home = new THREE.Vector3(), _lead = new THREE.Vector3();
+const _T = new THREE.Vector3(), _ax = new THREE.Vector3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+function angDiff(a, b) { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; }
+function rotWorld(b, axis, angle) {              // turn a bone about a world-space axis
+  _qa.setFromAxisAngle(axis, angle); b.getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(b, _bw); b.updateMatrixWorld(true);
+}
+// hit reaction: set when one of my strikes lands, played back on the opponent's body
+const flinchS = { t: 9, dur: 0.45, dir: new THREE.Vector3(0, 0, 1), head: true, pow: 0 };
+function flinch(dir, head, damage) {
+  flinchS.dir.copy(dir); flinchS.dir.y *= 0.3;
+  if (flinchS.dir.lengthSq() < 1e-10) return;
+  flinchS.dir.normalize();
+  flinchS.head = head; flinchS.pow = Math.max(0.5, Math.min(1.6, damage / 16));
+  flinchS.dur = damage >= 24 ? 0.9 : 0.45;       // a big shot leaves him rocked for longer
+  flinchS.t = 0;
+}
 function poseBoxer(hd, headQuat, ryaw, dt) {
-  const B = boxer.B, w = boxer.wrap;
+  const B = boxer.B, w = boxer.wrap, fs = flinchS;
   boxer.maxHeadY = Math.max(boxer.maxHeadY, Math.min(hd.y, 2.1));        // learn the player's standing height
+  // the torso turns after the head, not with it: you can see him look around
+  if (boxer.bodyYaw === null) boxer.bodyYaw = ryaw;
+  let dy = angDiff(ryaw, boxer.bodyYaw);
+  if (Math.abs(dy) > 1.0) { boxer.bodyYaw = ryaw - Math.sign(dy) * 1.0; dy = Math.sign(dy) * 1.0; }
+  boxer.bodyYaw += dy * (1 - Math.exp(-dt * 3.5));
+  const byaw = boxer.bodyYaw;
+  // the hips trail the head, so moving or slipping the head makes the body lean instead of slide
+  const an = boxer.anchor;
+  if (!boxer.anchorInit || Math.hypot(hd.x - an.x, hd.z - an.z) > 1.0) { an.set(hd.x, 0, hd.z); boxer.anchorInit = true; }
+  else {
+    const k = 1 - Math.exp(-dt * 7);
+    an.x += (hd.x - an.x) * k; an.z += (hd.z - an.z) * k;
+    const ad = Math.hypot(hd.x - an.x, hd.z - an.z);
+    if (ad > 0.28) { an.x = hd.x - (hd.x - an.x) * 0.28 / ad; an.z = hd.z - (hd.z - an.z) * 0.28 / ad; }
+  }
+  let env = 0;                                                             // flinch strength right now
+  if (fs.t < fs.dur) {
+    fs.t += dt;
+    const u = Math.min(1, fs.t / fs.dur);
+    env = (u < 0.15 ? u / 0.15 : Math.pow(1 - (u - 0.15) / 0.85, 2)) * fs.pow;
+  }
   w.scale.setScalar((boxer.maxHeadY - 0.1) / boxer.headH * 1.05);        // a touch tall, so he stands with bent knees
-  w.rotation.set(-remote.fall * 1.5, ryaw + BOXER_YAW, 0, 'YXZ');       // falls flat on his back when knocked out
-  w.position.set(hd.x, remote.fall * 0.16, hd.z);                         // lifted a little so his back rests on the canvas
+  w.rotation.set(-remote.fall * 1.5, byaw + BOXER_YAW, 0, 'YXZ');       // falls flat on his back when knocked out
+  w.position.set(an.x, remote.fall * 0.16, an.z);
+  if (env && !fs.head) w.position.addScaledVector(fs.dir, 0.07 * env);   // a body shot shoves his hips back
   for (const d of boxer.driven) d.b.quaternion.copy(d.q);                // back to the rest pose
   B.Hips.position.copy(boxer.hipsPos0);
   w.updateMatrixWorld(true);
   if (remote.fall) { boxer.steps[0].init = boxer.steps[1].init = false; return; }
   B.LeftFoot.getWorldPosition(_footL);
   const floorY = _footL.y;
-  _fwd.set(-Math.sin(ryaw), 0, -Math.cos(ryaw));
+  _fwd.set(-Math.sin(byaw), 0, -Math.cos(byaw)); _side.set(Math.cos(byaw), 0, -Math.sin(byaw));
   // footwork: each foot stays planted on the canvas and takes a real step when the body has moved away from it
   for (let i = 0; i < 2; i++) {
     const st = boxer.steps[i];
-    _home.set(hd.x, floorY, hd.z).addScaledVector(_side, i ? 0.17 : -0.17).addScaledVector(_fwd, i ? -0.16 : 0.12);   // fighting stance, left foot leads
+    _home.set(an.x, floorY, an.z).addScaledVector(_side, i ? 0.17 : -0.17).addScaledVector(_fwd, i ? -0.16 : 0.12);   // fighting stance, left foot leads
     const err = Math.hypot(_home.x - st.p.x, _home.z - st.p.z);
     if (!st.init || err > 1.2) { st.p.copy(_home); st.t = -1; st.init = true; }
     else if (st.t < 0 && err > 0.2 && boxer.steps[1 - i].t < 0 && (boxer.lastStep !== i || err > 0.35)) {
@@ -576,24 +615,59 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
   }
   _footL.copy(boxer.steps[0].p); _footR.copy(boxer.steps[1].p);
   const rk = remote.target && remote.target.k;                           // a kicking leg goes where the kick is
-  if (Array.isArray(rk) && rk.length >= 4) (rk[3] < 0 ? _footL : _footR).set(+rk[0], +rk[1], +rk[2]);
-  // move the hips so the head bone sits just under the player's eyes (ducking bends the knees)
-  B.Head.getWorldPosition(_ba);
-  B.Hips.getWorldPosition(_bb);
-  _bb.x += hd.x - _ba.x; _bb.y += hd.y - 0.1 - _ba.y; _bb.z += hd.z - _ba.z;
-  B.Hips.parent.worldToLocal(_bb); B.Hips.position.copy(_bb);
-  B.Hips.updateMatrixWorld(true);
-  // shoulders turn into the punch: the torso twists toward whichever glove is further forward
-  if (boxer.spine) {
-    const hl = remote.hands[0].position, hr = remote.hands[1].position;
-    const ext = (hr.x - hl.x) * _fwd.x + (hr.z - hl.z) * _fwd.z;
-    _bq.setFromAxisAngle(UP, Math.max(-0.6, Math.min(0.6, ext * 1.1)));
-    boxer.spine.getWorldQuaternion(_bw); _bw.premultiply(_bq);
-    setWorldQuat(boxer.spine, _bw); boxer.spine.updateMatrixWorld(true);
+  const kicking = Array.isArray(rk) && rk.length >= 4;
+  if (kicking) (rk[3] < 0 ? _footL : _footR).set(+rk[0], +rk[1], +rk[2]);
+
+  // where the head bone has to end up: under the headset, knocked along the strike while flinching
+  _T.set(hd.x, hd.y - 0.1, hd.z);
+  if (env) {
+    if (fs.head) _T.addScaledVector(fs.dir, 0.09 * env); else _T.y -= 0.05 * env;
+    if (fs.dur > 0.5) _T.y -= 0.1 * env;                                  // rocked: his knees dip
   }
-  // head follows the headset
+  const shiftHips = (x, y, z) => {
+    B.Hips.getWorldPosition(_bb); _bb.x += x; _bb.y += y; _bb.z += z;
+    B.Hips.parent.worldToLocal(_bb); B.Hips.position.copy(_bb); B.Hips.updateMatrixWorld(true);
+  };
+  B.Head.getWorldPosition(_ba);
+  shiftHips(0, _T.y - _ba.y, 0);                                          // height first: ducking bends the knees
+  const sp = boxer.spineBones;
+  for (let i = 0; i < sp.length; i++) {                                   // then bend the spine, a share per bone, toward the head
+    B.Head.getWorldPosition(_ba); sp[i].getWorldPosition(_bb);
+    _bc.subVectors(_ba, _bb); _bd.subVectors(_T, _bb);
+    if (_bc.lengthSq() < 1e-8 || _bd.lengthSq() < 1e-8) continue;
+    _qb.setFromUnitVectors(_bc.normalize(), _bd.normalize());
+    _qa.identity().slerp(_qb, 1 / (sp.length - i));
+    sp[i].getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(sp[i], _bw); sp[i].updateMatrixWorld(true);
+  }
+  if (sp.length) {
+    const top = sp[sp.length - 1];
+    const hl = remote.hands[0].position, hr = remote.hands[1].position;
+    const ext = (hr.x - hl.x) * _fwd.x + (hr.z - hl.z) * _fwd.z;          // shoulders turn into whichever glove is further forward
+    let twist = Math.max(-0.6, Math.min(0.6, ext * 1.1));
+    if (env && fs.head) twist -= fs.dir.dot(_side) * 0.3 * env;           // a hook turns his shoulders with it
+    rotWorld(top, UP, twist);
+    _ax.crossVectors(UP, _fwd).normalize();                               // axis for bending forward (+) and back (-)
+    let bend = Math.sin(performance.now() / 800) * 0.015;                 // breathing
+    if (env && !fs.head) bend += 0.4 * env;                               // body shot: he folds over it
+    if (kicking) bend -= 0.18;                                            // leans back to throw a kick
+    rotWorld(sp[0], _ax, bend);
+  }
+  // neck and head follow the headset; a head shot snaps the head away from the strike
   _yawQ.setFromAxisAngle(UP, BOXER_YAW);
   _hq.copy(headQuat).multiply(_yawQ).multiply(boxer.headQ0);
+  if (env && fs.head) {
+    _ax.crossVectors(UP, fs.dir);
+    if (_ax.lengthSq() > 1e-6) { _qa.setFromAxisAngle(_ax.normalize(), 0.55 * env); _hq.premultiply(_qa); }
+    _qa.setFromAxisAngle(UP, -fs.dir.dot(_side) * 0.6 * env); _hq.premultiply(_qa);
+  }
+  if (boxer.neck) {
+    B.Head.getWorldQuaternion(_bw);
+    _qb.copy(_hq).multiply(_qi.copy(_bw).invert());                       // rotation the head still needs; the neck takes 40% of it
+    _qa.identity().slerp(_qb, 0.4);
+    boxer.neck.getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(boxer.neck, _bw); boxer.neck.updateMatrixWorld(true);
+  }
+  B.Head.getWorldPosition(_ba);
+  shiftHips(_T.x - _ba.x, _T.y - _ba.y, _T.z - _ba.z);                    // close whatever gap is left so the head is exact
   setWorldQuat(B.Head, _hq); B.Head.updateMatrixWorld(true);
   // legs: knees forward; arms: elbows down and out
   solveLimb(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _footL, _fwd);
@@ -735,19 +809,19 @@ for (const c of ctrls) c.addEventListener('squeezestart', () => {
 // ---------- bot opponent (plays the "other player" locally, no network) ----------
 let bot = null;
 const BOT_LEVELS = [
-  { name: 'EASY',   windup: 0.55, gap: [2.2, 3.6], dmg: 7,  speed: 0.6, combo: 0.15 },
-  { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9, combo: 0.4 },
-  { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2, combo: 0.65 },
+  { name: 'EASY',   windup: 0.55, gap: [2.2, 3.6], dmg: 7,  speed: 0.6, combo: 0.15, dodge: 0.1 },
+  { name: 'NORMAL', windup: 0.40, gap: [1.3, 2.4], dmg: 11, speed: 0.9, combo: 0.4, dodge: 0.3 },
+  { name: 'HARD',   windup: 0.28, gap: [0.7, 1.5], dmg: 15, speed: 1.2, combo: 0.65, dodge: 0.55 },
 ];
 function startBot(level) {
   audio();
-  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI };
+  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2 };
   isHost = true;
   enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
 }
 window.__dbg.skip = s => { fightStart -= s * 1000; };
 window.__dbg.look =(y, p) => { yaw = y; pitch = p; };
-window.__dbg.state = () => ({ hp, remoteHp, koAt, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk } });
+window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
 for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
 function botReceive(msg) {                        // what the bot does with the messages I would send a human
   if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
@@ -757,6 +831,9 @@ function botReceive(msg) {                        // what the bot does with the 
 }
 const _bh = new THREE.Vector3(), _bF = new THREE.Vector3(), _bS = new THREE.Vector3(), _bg = [new THREE.Vector3(), new THREE.Vector3()];
 const _bs = new THREE.Vector3(), _bfoot = new THREE.Vector3(), _pg = new THREE.Vector3(), _botQ = new THREE.Quaternion();
+const _bc2 = new THREE.Vector3(), _bd2 = new THREE.Vector3(), _negZ = new THREE.Vector3(0, 0, -1), _botE = new THREE.Euler();
+const _gq = [new THREE.Quaternion(), new THREE.Quaternion()], _guardTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.9);
+const pickStyle = head => { const r = Math.random(); return r < 0.55 ? 0 : r < 0.85 ? 1 : head ? 2 : 0; };   // 0 straight, 1 hook, 2 uppercut
 function botStrike(a, g, vr) {                    // his glove/foot is at g: did I block it, or did it land?
   const at = [r3(g.x), r3(g.y), r3(g.z)];
   for (let i = 0; i < 2; i++) {
@@ -789,20 +866,42 @@ function updateBot(dt, vr) {
   }
   _bF.set(dx, 0, dz); _bS.set(Math.cos(bot.yaw), 0, -Math.sin(bot.yaw));
   const lean = bot.atk && !bot.atk.kick ? Math.max(0, Math.sin(Math.PI * Math.min(1, bot.atk.t / (L.windup + 0.44)))) : 0;
-  _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 230) * 0.022 - lean * 0.05, bot.pos.z).addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1)
-     .addScaledVector(_bS, Math.sin(tNow / 610) * 0.04);
+  // head movement: slips to the side and ducks, sometimes as a reaction to a punch I am throwing
+  bot.slipCd = Math.max(0, bot.slipCd - dt);
+  if (bot.slip) { bot.slip.t += dt; if (bot.slip.t >= bot.slip.dur) bot.slip = null; }
+  if (alive && !bot.slip && !bot.atk) {
+    let react = false;
+    if (bot.slipCd <= 0) for (const st of handState) {
+      if (st.speed > 2.5 && Math.hypot(st.prev.x - bot.pos.x, st.prev.z - bot.pos.z) < 0.8) { react = Math.random() < L.dodge; bot.slipCd = 0.7; break; }
+    }
+    bot.idleT -= dt;
+    if (react || bot.idleT <= 0) {
+      const duck = Math.random() < 0.35;
+      bot.slip = { t: 0, dur: react ? 0.45 : 0.7, x: duck ? 0 : (Math.random() < 0.5 ? -0.2 : 0.2), y: duck ? 0.3 : 0.1 };
+      bot.idleT = 1.5 + Math.random() * 3;
+    }
+  }
+  const se = bot.slip ? Math.sin(Math.PI * bot.slip.t / bot.slip.dur) : 0, sx = bot.slip ? bot.slip.x * se : 0;
+  _bh.set(bot.pos.x, 1.66 + Math.sin(tNow / 230) * 0.022 - lean * 0.05 - (bot.slip ? bot.slip.y * se : 0), bot.pos.z)
+     .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
   bot.guardT -= dt;                                               // guard: mostly high, sometimes low
   if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
   const gy = bot.low ? -0.42 : -0.1;
   _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
   _bg[1].copy(_bh).addScaledVector(_bF, 0.27).addScaledVector(_bS, 0.11); _bg[1].y += gy - 0.03;
+  for (let i = 0; i < 2; i++) {                                   // hands are never still; fists point up in the guard
+    _bg[i].y += Math.sin(tNow / 310 + i * 2.1) * 0.014; _bg[i].addScaledVector(_bS, Math.cos(tNow / 420 + i * 1.3) * 0.012);
+    _gq[i].setFromAxisAngle(UP, bot.yaw).multiply(_guardTilt);
+  }
   if (alive && !bot.stun && !bot.atk) {
     if (dist < 1.3) bot.next -= dt;
     if (bot.next <= 0) {                                          // pick an attack; it aims at where I am NOW, so I can slip it
       const kickIt = Math.random() < 0.25, head = !kickIt && Math.random() < 0.55;
       const target = _p.clone();
       if (!head) target.y -= kickIt ? (Math.random() < 0.5 ? 0.5 : 1.0) : 0.45;
-      bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, done: false };
+      const style = kickIt ? 0 : pickStyle(head);
+      if (style === 2) target.y -= 0.1;                            // uppercut goes for the chin
+      bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, done: false, style };
       bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]);
     }
   }
@@ -816,21 +915,31 @@ function updateBot(dt, vr) {
       g.copy(from).addScaledVector(_bF, -0.18 * Math.sin(Math.PI / 2 * a.t / W));
       if (a.kick) g.y += 0.25 * a.t / W;
     } else if (a.t < W + S) {
-      g.lerpVectors(from, a.target, (a.t - W) / S);
+      const u = (a.t - W) / S, v = 1 - u;
+      if (!a.style) g.lerpVectors(from, a.target, u);
+      else {                                                      // hook swings in from the side, uppercut rises from below
+        _bc2.addVectors(from, a.target).multiplyScalar(0.5);
+        if (a.style === 1) _bc2.addScaledVector(_bS, a.hand ? 0.34 : -0.34); else _bc2.y -= 0.34;
+        g.set(v * v * from.x + 2 * u * v * _bc2.x + u * u * a.target.x, v * v * from.y + 2 * u * v * _bc2.y + u * u * a.target.y, v * v * from.z + 2 * u * v * _bc2.z + u * u * a.target.z);
+      }
+      if (!a.kick && _bd2.subVectors(a.target, from).lengthSq() > 1e-6) _gq[a.hand].setFromUnitVectors(_negZ, _bd2.normalize());   // fist points where it is going
       if (!a.done && alive) botStrike(a, g, vr);
     } else if (a.t < W + S + R) g.lerpVectors(a.target, from, (a.t - W - S) / R);
     else {
       g = null;
       if (!a.kick && !a.combo && alive && Math.random() < L.combo) {         // follow up with the other hand
         const target = _p.clone(); if (Math.random() < 0.5) target.y -= 0.45;
-        bot.atk = { kick: false, hand: 1 - a.hand, t: W * 0.55, target, done: false, combo: true };
+        bot.atk = { kick: false, hand: 1 - a.hand, t: W * 0.55, target, done: false, combo: true, style: pickStyle(false) };
       } else bot.atk = null;
     }
     if (g) { if (a.kick) kpose = [g.x, g.y, g.z, a.hand ? 1 : -1]; else _bg[a.hand].copy(g); }
   }
-  _botQ.setFromAxisAngle(UP, bot.yaw);
-  const q = [_botQ.x, _botQ.y, _botQ.z, _botQ.w];
-  remote.target = { h: [_bh.x, _bh.y, _bh.z, ...q], l: [_bg[0].x, _bg[0].y, _bg[0].z, ...q], r: [_bg[1].x, _bg[1].y, _bg[1].z, ...q], k: kpose };
+  // he keeps his eyes on me: head pitches to my height and tilts with his slips
+  _botE.set(Math.max(-0.5, Math.min(0.5, Math.atan2(_p.y - _bh.y, dist))), bot.yaw, -sx * 1.5, 'YXZ');
+  _botQ.setFromEuler(_botE);
+  remote.target = { h: [_bh.x, _bh.y, _bh.z, _botQ.x, _botQ.y, _botQ.z, _botQ.w],
+    l: [_bg[0].x, _bg[0].y, _bg[0].z, _gq[0].x, _gq[0].y, _gq[0].z, _gq[0].w],
+    r: [_bg[1].x, _bg[1].y, _bg[1].z, _gq[1].x, _gq[1].y, _gq[1].z, _gq[1].w], k: kpose };
   remoteHp = bot.hp;
 }
 
@@ -894,11 +1003,11 @@ function pose(o) {
   o.getWorldPosition(_p); o.getWorldQuaternion(_q);
   return [r3(_p.x), r3(_p.y), r3(_p.z), r3(_q.x), r3(_q.y), r3(_q.z), r3(_q.w)];
 }
-function applyPose(obj, a, snap) {
+function applyPose(obj, a, snap, k) {
   if (!a) return;
   _v.fromArray(a); _q.fromArray(a, 3);
   if (snap) { obj.position.copy(_v); obj.quaternion.copy(_q); }
-  else { obj.position.lerp(_v, 0.5); obj.quaternion.slerp(_q, 0.5); }
+  else { obj.position.lerp(_v, k); obj.quaternion.slerp(_q, k); }
 }
 
 let last = performance.now();
@@ -950,9 +1059,10 @@ renderer.setAnimationLoop(() => {
   remote.hands[0].visible = remote.hands[1].visible = remote.bar.visible = !remote.fall;
   if (remote.target) {
     const snap = !remote.seen;
-    applyPose(remote.head, remote.target.h, snap);
-    applyPose(remote.hands[0], remote.target.l, snap);
-    applyPose(remote.hands[1], remote.target.r, snap);
+    const sk = 1 - Math.exp(-dt * 22);                             // same smoothing at any frame rate
+    applyPose(remote.head, remote.target.h, snap, sk);
+    applyPose(remote.hands[0], remote.target.l, snap, sk);
+    applyPose(remote.hands[1], remote.target.r, snap, sk);
     const hd = remote.head.position;
     _fwd.set(0, 0, -1).applyQuaternion(remote.head.quaternion);
     const ryaw = Math.atan2(-_fwd.x, -_fwd.z);
@@ -1012,7 +1122,7 @@ renderer.setAnimationLoop(() => {
     _prev.copy(st.prev);
     _vel.subVectors(_p, _prev);
     const speed = st.has ? _vel.length() / dt : 0;
-    st.prev.copy(_p); st.has = true;
+    st.prev.copy(_p); st.has = true; st.speed = speed;
     if (!connected || !remote.seen || ko || resting || speed <= 2 || now - st.lastHit < 400) continue;
     const at = [r3(_p.x), r3(_p.y), r3(_p.z)];
 
@@ -1032,7 +1142,7 @@ renderer.setAnimationLoop(() => {
       const damage = Math.round(base * Math.min(1.5, Math.max(0.6, speed / 4)) * (0.55 + 0.45 * stamina / 100));   // harder punch = more damage; tired arms hit softer
       stamina = Math.max(0, stamina - 7); staminaAt = now; cheer(damage / 120, 0.5);
       st.lastHit = now;
-      send({ t: 'hit', damage, head: base === 20, p: at });
+      send({ t: 'hit', damage, head: base === 20, p: at }); flinch(_vel, base === 20, damage);
       spark(at, 0xffdd33); bleed(at, damage, base === 20); thud(0.4 + damage / 40, base === 20 ? 500 : 300);
       buzz(i, Math.min(1, 0.4 + damage / 30), 80 + damage * 3);
     }
@@ -1061,7 +1171,7 @@ renderer.setAnimationLoop(() => {
           if (damage) {
             damage = Math.round(damage * kick.power); cheer(damage / 100, 0.6);
             kick.hit = true;
-            send({ t: 'hit', damage, head, p: at });
+            send({ t: 'hit', damage, head, p: at }); flinch(_kv.subVectors(kick.target, kick.start), head, damage);
             spark(at, 0xffdd33); bleed(at, damage, head); thud(1, head ? 500 : 250); buzz(0, 0.7, 120); buzz(1, 0.7, 120);
           }
         }
@@ -1092,6 +1202,10 @@ renderer.setAnimationLoop(() => {
   vig = Math.max(0, vig - dt * 1.1);
   const vOp = Math.max(vig, connected && hp > 0 && hp < 30 && !koAt ? 0.3 + 0.18 * Math.sin(now / 160) : 0);
   vignette.visible = vOp > 0.01; vignette.material.opacity = vOp;
+  if (vignette.visible) {                        // in the headset it fills the view; on a flat screen fit it to the window
+    if (renderer.xr.isPresenting) vignette.scale.set(1, 1, 1);
+    else { const hh = 0.35 * Math.tan(camera.fov * Math.PI / 360) / 0.65 * 1.1; vignette.scale.set(hh * camera.aspect, hh, 1); }
+  }
   blob.visible = connected && remote.seen && !remote.fall;
   if (blob.visible) { blob.position.x = remote.head.position.x; blob.position.z = remote.head.position.z; }
   if (connected && remote.seen && !koAt && remoteHp < 40 && now - lowBleedAt > 1300) {     // a badly hurt opponent keeps dripping
