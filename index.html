@@ -93,7 +93,7 @@ const ZNAME = { chin: 'CHIN', temple: 'TEMPLE', face: 'FACE', forehead: 'FOREHEA
 const ZMULT = { chin: 1.35, temple: 1.2, face: 1, forehead: 0.75, head: 0.7, liver: 1.4, body: 1, leg: 1 };
 const AREA_K = { head: 1, body: 1.3, legs: 2.2 };
 const myD = { head: 0, body: 0, legs: 0 }, oppD = { head: 0, body: 0, legs: 0 };
-let rockedUntil = 0, oppRocked = false, legWarned = false, lastHitAt = 0, slipAt = 0, dbgMouth = -1;
+let rockedUntil = 0, oppRocked = false, legWarned = false, lastHitAt = 0, slipAt = 0, dbgMouth = -1, heldUntil = 0;
 const rocks = (dmg, zone, headArea) => AREA[zone] === 'head' && (dmg >= 20 || (zone === 'chin' && dmg >= 15) || (headArea >= 70 && dmg >= 12));
 const maxStam = () => 100 - 40 * myD.body / 100;
 const c100 = v => Math.max(0, Math.min(100, +v || 0));
@@ -1336,7 +1336,7 @@ function setupConn(c) {
 }
 
 let vrButtonAdded = false;
-const HELP = 'VR: punch (harder and cleaner = more damage: chin, temple and liver hurt most), block with your gloves and forearms, really duck and lean to make strikes miss. Squeeze one GRIP to kick, to shoot a takedown squeeze BOTH grips while you duck and step in (drop both hands to stuff theirs). When the fight goes to the mat, get on your knees. Left stick walks (slowly when you are in range), right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move, Shift = duck, Q / E = lean';
+const HELP = 'VR: punch (harder and cleaner = more damage: chin, temple and liver hurt most), block with your gloves and forearms, really duck and lean to make strikes miss. Squeeze one GRIP to kick. Takedown: bend down, put both hands on their knees (the rings), squeeze BOTH grips and pull their legs toward you (drop both hands to stuff theirs). When the fight goes to the mat, get on your knees. Left stick walks (slowly when you are in range), right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move, Shift = duck, Q / E = lean';
 function onConnected() { enterFight('Connected — press ENTER VR. You can talk to each other: B or Y on a controller (or M) mutes your microphone.  ' + HELP); voiceCall(); }
 function enterFight(text) {
   connected = true;
@@ -1385,7 +1385,12 @@ function onData(d) {
     spark(d.p, 0xffffff);
   } else if (d.t === 'restart') {
     reset();
-  } else if (d.t === 'td') {                     // they are shooting for my legs: I have a moment to sprawl
+  } else if (d.t === 'grab') {                   // they have hold of my legs: my feet barely move, and the pull is coming
+    if (!gnd.on && !koAt && !resting && hp > 0) {
+      heldUntil = now + 1400;
+      note('THEY HAVE YOUR LEGS', renderer.xr.isPresenting ? 'DROP BOTH HANDS TO SPRAWL' : 'HOLD C TO SPRAWL', 1.4); buzz(0, 0.5, 120); buzz(1, 0.5, 120);
+    }
+  } else if (d.t === 'td') {                     // they are pulling my legs out: I have a moment to sprawl
     const a = Array.isArray(d.a) && d.a.length >= 4 ? d.a.slice(0, 4).map(Number) : null;
     if (!a || !a.every(Number.isFinite) || !GROUND || gnd.on || gnd.incoming || koAt || resting || hp <= 0) { send({ t: 'tdr', ok: false }); return; }
     gnd.incoming = { at: now, a };
@@ -1457,12 +1462,13 @@ for (const c of ctrls) {
     const now = performance.now(), o = ctrls[c === ctrls[0] ? 1 : 0];
     c.userData.sq = true; c.userData.sqAt = now;
     if (gnd.on) return;                          // on the ground the grips are for getting back up
-    if (o.userData.sq && now - o.userData.sqAt < 350) {                       // both grips together: a shot at the legs, if my body really makes it
+    c.userData.glove.getWorldPosition(_kv);
+    if (legDist(_kv) < LEG_GRAB) return;         // this hand is on one of their legs: the squeeze is a grab, not a kick (grabUpdate takes it from here)
+    if (o.userData.sq && now - o.userData.sqAt < 350) {                       // both grips together, but not on their legs: say how a takedown works
       if (kick.t >= 0 && !kick.hit) { kick.t = -1; kickLeg.visible = kickFoot.visible = false; stamina = Math.min(100, stamina + 15); }   // the first grip had started a kick: call it off
-      body.shootUntil = now + 700;                                             // I have this long to duck and drive in (or already have)
+      if (connected && !koAt && !resting && remote.seen && !remote.fall) note('GRAB THEIR LEGS', 'BOTH HANDS ON THEIR KNEES, THEN SQUEEZE', 2);
       return;
     }
-    c.userData.glove.getWorldPosition(_kv);
     startKick(c.userData.hand === 'left' ? -1 : 1, _kv.y);
   });
   c.addEventListener('squeezeend', () => { c.userData.sq = false; });
@@ -1477,7 +1483,7 @@ const BOT_LEVELS = [
 ];
 function startBot(level) {
   audio();
-  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0, rock: 0, mouth: 0, d: { head: 0, body: 0, legs: 0 } };
+  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0, rock: 0, mouth: 0, held: 0, d: { head: 0, body: 0, legs: 0 } };
   isHost = true;
   remoteChar = (myChar + 1 + Math.floor(Math.random() * (CHARS.length - 1))) % CHARS.length; applyChars();   // the bot is never the fighter I picked
   enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
@@ -1559,9 +1565,11 @@ function updateBot(dt, vr) {
     }
   }
   const sh = bot.shot ? Math.min(1, bot.shot / 0.3) : 0;
-  if (alive && !bot.atk) {                                        // footwork: hold punching range, circle a little
-    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) * (1 - 0.55 * bot.d.legs / 100) - (bot.stun ? 0.8 : 0);   // hurt, or kicked in the legs: slower on his feet
-    const c = Math.sin(tNow / 1700) * 0.25;
+  if (alive && !bot.atk && tNow >= bot.held) {                    // footwork: hold punching range, circle a little (not while I have hold of his legs)
+    let v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) * (1 - 0.55 * bot.d.legs / 100) - (bot.stun ? 0.8 : 0);   // hurt, or kicked in the legs: slower on his feet
+    const low = vr && body.standY > 0.5 && camera.position.y < body.standY - 0.2;   // I have really changed level to go for his legs: he is slow to back out of it
+    if (low && v < 0) v *= 0.15;
+    const c = Math.sin(tNow / 1700) * (low ? 0.08 : 0.25);
     bot.pos.x += (dx * v - dz * c) * dt; bot.pos.z += (dz * v + dx * c) * dt;
     clampCage(bot.pos, CAGE_AP - 0.5);
   }
@@ -1595,7 +1603,7 @@ function updateBot(dt, vr) {
     _bg[i].y += Math.sin(tNow / 310 + i * 2.1) * 0.014; _bg[i].addScaledVector(_bS, Math.cos(tNow / 420 + i * 1.3) * 0.012);
     _gq[i].setFromAxisAngle(UP, bot.yaw).multiply(_guardTilt);
   }
-  if (alive && !bot.stun && !bot.atk && !bot.shot) {
+  if (alive && !bot.stun && !bot.atk && !bot.shot && tNow >= bot.held) {
     if (dist < 1.3) bot.next -= dt;
     if (bot.next <= 0 && GROUND && boxer.ready && tNow > gnd.cool && dist < 1.25 && Math.random() < L.td) {   // sometimes he shoots a takedown instead
       bot.shot = 0.001; bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]) + 1;
@@ -1918,17 +1926,20 @@ function sprawling(vr) {                         // both hands dropped low: the 
   camera.getWorldPosition(_gc);
   return ctrls.every(c => c.userData.glove.getWorldPosition(_gs).y < _gc.y - 0.5);
 }
-function tryTakedown() {                         // I shoot: the other side answers whether it worked
+function tryTakedown(fromGrab) {                 // I take them down (VR: I have pulled their legs; desktop: the T key): the other side answers whether it worked
   const now = performance.now();
   gnd.why = '';                                                              // if it does not happen, what to tell the player
   if (!GROUND || !connected || koAt || resting || gnd.on || gnd.pending || gnd.incoming || now < gnd.cool || !remote.seen || remote.fall || !boxer.ready) return false;
   if (stamina < 25) { gnd.why = 'TOO TIRED'; return false; }
   camera.getWorldPosition(_p);
-  const dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz);
-  if (d > TD_RANGE) { gnd.why = 'GET CLOSER'; return false; }
-  if (d < 0.2) return false;
-  camera.getWorldDirection(_fwd);
-  if ((_fwd.x * dx + _fwd.z * dz) / d < 0.3) { gnd.why = 'FACE THEM'; return false; }   // I have to be facing them
+  let dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz);
+  if (!fromGrab && d > TD_RANGE) { gnd.why = 'GET CLOSER'; return false; }
+  if (fromGrab) { if (d < 0.2) { dx = -grab.dir.x; dz = -grab.dir.z; d = 1; } }       // holding their legs I am bent over them, looking down: no facing test, and my head may be right under theirs
+  else {
+    if (d < 0.2) return false;
+    camera.getWorldDirection(_fwd); _fwd.y = 0;
+    if (_fwd.lengthSq() > 0.02 && (_fwd.normalize().x * dx + _fwd.z * dz) / d < 0.3) { gnd.why = 'FACE THEM'; return false; }   // I have to be facing them
+  }
   stamina = Math.max(0, stamina - 30); staminaAt = now; gnd.cool = now + 4500;
   gnd.pending = { at: now, a: [r3(_p.x), r3(_p.z), r3(dx / d), r3(dz / d)] };   // where the clip is anchored: my spot, and the direction of the drive
   send({ t: 'td', a: gnd.pending.a });
@@ -2118,7 +2129,70 @@ function updateRef(dt) {
 }
 
 // ---------- the player's real body: usual eye height, ducking, driving forward, kneeling ----------
-const DUCK = 0.12, STEP = 0.15, KNEEL = 0.18;      // duck: share of my usual eye height I must drop to shoot. step: metres my head must travel toward them. kneel: the drop that counts as on my knees
+const KNEEL = 0.18;                                // the share of my usual eye height I must drop to count as on my knees
+const LEG_GRAB = 0.3, PULL = 0.18;                 // grab: how near a glove must be to one of their legs. pull: metres my hands must then really move toward me (or up)
+const grab = { on: false, at: 0, mid: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), hintAt: 0 };
+const _la = new THREE.Vector3(), _lb = new THREE.Vector3(), _lc = new THREE.Vector3(), _ld = new THREE.Vector3(), _gh = new THREE.Vector3();
+window.__dbg.grab = grab; window.__dbg.legDist = (x, y, z) => legDist(new THREE.Vector3(x, y, z));
+function segD(p, a, b) { _ld.subVectors(b, a); const t = Math.max(0, Math.min(1, _lc.subVectors(p, a).dot(_ld) / (_ld.lengthSq() || 1))); return _lc.copy(a).addScaledVector(_ld, t).distanceTo(p); }
+function legDist(p, holding) {                     // how far a point is from the nearest of their legs (hip to knee to ankle); 9 if it is above their hips (unless I already have hold of them), or they have no body yet
+  if (!boxer.ready || !remote.seen) return 9;
+  const B = boxer.B;
+  let best = 9;
+  for (const [U, L, Ft] of [[B.LeftUpLeg, B.LeftLeg, B.LeftFoot], [B.RightUpLeg, B.RightLeg, B.RightFoot]]) {
+    U.getWorldPosition(_la); L.getWorldPosition(_lb);
+    if (!holding && p.y > _la.y - 0.04) continue;  // above the hip joint: that is their waist, not a leg
+    best = Math.min(best, segD(p, _la, _lb));
+    Ft.getWorldPosition(_la); best = Math.min(best, segD(p, _lb, _la));
+  }
+  return best;
+}
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.4, depthWrite: false });
+grab.rings = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.012, 8, 28), ringMat); m.rotation.x = Math.PI / 2; m.visible = false; m.renderOrder = 5; scene.add(m); return m; });   // one round each knee: grab here
+function grabUpdate(now, vr) {                     // VR takedown: both hands on their legs and both grips squeezed is a hold; really pulling then takes them down
+  const can = vr && connected && !koAt && !resting && !gnd.on && !gnd.pending && !gnd.incoming && remote.seen && !remote.fall && boxer.ready && !!GROUND;
+  let near = 0, held = 0, one = false;
+  if (can) for (const c of ctrls) {
+    c.userData.glove.getWorldPosition(_gh);
+    if (legDist(_gh, grab.on) < (grab.on ? LEG_GRAB * 2 : LEG_GRAB)) { near++; if (c.userData.sq) { held++; one = true; } }   // once I have them, the hold stretches as I pull
+  }
+  camera.getWorldPosition(_p);
+  const show = can && (grab.on || (now >= gnd.cool && Math.hypot(remote.head.position.x - _p.x, remote.head.position.z - _p.z) < 1.7));
+  for (let i = 0; i < 2; i++) {                    // the rings: dim when I am close enough to try, brighter with a hand on a leg, green with both
+    const r = grab.rings[i];
+    r.visible = show;
+    if (show) { (i ? boxer.B.RightLeg : boxer.B.LeftLeg).getWorldPosition(r.position); r.scale.setScalar(grab.on ? 1 + 0.12 * Math.sin(now / 60) : 1); }
+  }
+  if (show) { ringMat.color.setHex(grab.on || near === 2 ? 0x5dff6a : 0xffd23c); ringMat.opacity = grab.on ? 0.95 : near === 2 ? 0.9 : near ? 0.65 : 0.4; }
+  const drop = (text, sub) => { grab.on = false; if (hintText === 'PULL!') hint(''); if (text) note(text, sub, 1.5); };
+  const tip = (text, sub) => { if (text !== grab.tip || now - grab.hintAt > 1500) { grab.tip = text; grab.hintAt = now; note(text, sub, 1.3); } };   // a new tip at once, the same one again only after a pause
+  if (!grab.on) {
+    if (!can || now < gnd.cool) return;
+    if (near < 2) { if (one) tip('USE BOTH HANDS', 'PUT BOTH HANDS ON THEIR LEGS'); return; }
+    if (held < 2) { tip('SQUEEZE BOTH GRIPS', 'TO GRAB THEIR LEGS'); return; }
+    if (stamina < 25) { tip('TOO TIRED', 'WAIT FOR YOUR YELLOW BAR'); return; }
+    grab.on = true; grab.at = now; grab.hintAt = now;
+    grab.mid.copy(ctrls[0].position).add(ctrls[1].position).multiplyScalar(0.5);       // in the play space, so only really moving my arms counts (not the stick)
+    boxer.B.Hips.getWorldPosition(_la);
+    grab.dir.set(_p.x - _la.x, 0, _p.z - _la.z);                                         // from them to me: the way to pull
+    if (grab.dir.lengthSq() < 0.02) { camera.getWorldDirection(grab.dir); grab.dir.y = 0; grab.dir.negate(); }
+    if (grab.dir.lengthSq() < 1e-6) grab.dir.set(0, 0, 1);
+    grab.dir.normalize();
+    note('PULL!', 'PULL THEIR LEGS TOWARD YOU', 2.4); buzz(0, 0.7, 150); buzz(1, 0.7, 150); thud(0.5, 420);
+    send({ t: 'grab' });
+    return;
+  }
+  if (!can) { drop(); return; }
+  if (bot) bot.held = now + 150;                                                         // he cannot walk off while I have his legs
+  if (held < 2) { drop('LOST YOUR GRIP', near < 2 ? 'THEY GOT AWAY' : 'KEEP BOTH GRIPS SQUEEZED'); return; }
+  _v.copy(ctrls[0].position).add(ctrls[1].position).multiplyScalar(0.5).sub(grab.mid).applyQuaternion(rig.quaternion);   // how far my hands have really moved since they took hold
+  if (_v.dot(grab.dir) + Math.max(0, _v.y) * 0.7 >= PULL) {                              // pulled: toward me, or up off the floor
+    drop();
+    if (!tryTakedown(true) && gnd.why) card('NO TAKEDOWN', gnd.why, null, 1);
+    return;
+  }
+  if (now - grab.at > 2400) { drop('PULL TO TAKE THEM DOWN', 'GRAB THEIR LEGS AGAIN AND PULL'); gnd.cool = Math.max(gnd.cool, now + 700); }
+}
 const body = { standY: 0, hist: [], shootUntil: 0, wantStand: false };
 function trackBody(now, dt, vr) {
   if (!vr) { body.standY = 0; body.hist.length = 0; body.shootUntil = 0; return; }
@@ -2132,26 +2206,6 @@ function headStill() {                             // has my head stopped going 
   const h = body.hist, now = performance.now();
   for (let i = h.length - 4; i >= 0; i -= 4) if (now - h[i] >= 180) return Math.abs(camera.position.y - h[i + 2]) < 0.03;
   return false;
-}
-function shotMotion() {                            // how far I have ducked, and how far my head has driven toward them in the last 3/4 second
-  const p = camera.position, out = { duck: body.standY - p.y, step: 0 };
-  camera.getWorldPosition(_p);
-  const dx = remote.head.position.x - _p.x, dz = remote.head.position.z - _p.z, d = Math.hypot(dx, dz) || 1;
-  for (let i = 0; i < body.hist.length; i += 4) {
-    _v.set(p.x - body.hist[i + 1], 0, p.z - body.hist[i + 3]).applyQuaternion(rig.quaternion);
-    out.step = Math.max(out.step, (_v.x * dx + _v.z * dz) / d);
-  }
-  return out;
-}
-function shootUpdate(now) {                        // both grips are squeezed: has my body followed?
-  if (!body.shootUntil) return;
-  const m = shotMotion(), ducked = m.duck >= DUCK * body.standY, drove = m.step >= STEP;
-  if (ducked && drove && tryTakedown()) { body.shootUntil = 0; return; }
-  if (now < body.shootUntil) return;
-  body.shootUntil = 0;                             // time is up: say what was missing
-  if (!connected || koAt || resting || gnd.on || gnd.pending || now < gnd.cool) return;
-  const why = !ducked ? 'DUCK DOWN' : !drove ? 'DRIVE FORWARD' : gnd.why;
-  if (why) card('NO TAKEDOWN', why, null, 1);
 }
 let turnArmed = true;
 function snapTurn(a) {                           // turn the play space about my head, so I stay where I am
@@ -2217,14 +2271,13 @@ renderer.setAnimationLoop(() => {
   }
   desk[0].visible = desk[1].visible = !vr;
   trackBody(now, dt, vr);
-  if (vr) shootUpdate(now);
   if (connected) groundPending(now, vr);
   if (gnd.on) groundUpdate(dt, now, vr);        // on the ground nobody walks: the clip places us
   else if (mx || mz) {
     camera.getWorldDirection(_fwd); _fwd.y = 0;
     if (_fwd.lengthSq() > 1e-6) {
       _fwd.normalize(); _right.crossVectors(_fwd, UP);
-      let sp = 1.5 * (1 - 0.55 * myD.legs / 100) * (now < rockedUntil ? 0.5 : 1);   // hurt legs and a rocked head slow my feet
+      let sp = 1.5 * (1 - 0.55 * myD.legs / 100) * (now < rockedUntil ? 0.5 : 1) * (now < heldUntil ? 0.25 : 1);   // hurt legs, a rocked head and someone holding my legs slow my feet
       _v.copy(_fwd).multiplyScalar(-mz).addScaledVector(_right, mx);                // the way the stick is pushing me
       if (remote.seen && !remote.fall) {                                            // in punching range the stick is no way out of a punch: feet are slow there, slower still going backwards
         camera.getWorldPosition(_p);
@@ -2293,6 +2346,7 @@ renderer.setAnimationLoop(() => {
     camera.getWorldQuaternion(_q); remote.bar.quaternion.copy(_q);
     remote.seen = true; remote.group.visible = connected;
   }
+  grabUpdate(now, vr);                             // after their body is posed, so the legs I reach for are where I see them
   // --- my own body: arms, chest and legs under the headset ---
   if (me.ready) {
     me.wrap.visible = connected;
