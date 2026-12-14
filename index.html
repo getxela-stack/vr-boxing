@@ -25,6 +25,8 @@
   button.pick.on { background: linear-gradient(#f5bd45, #b57a12); box-shadow: 0 4px 0 #6d4a0d; color: #1a1205; }
   #code { font-size: 80px; font-weight: 800; letter-spacing: 8px; line-height: 1; }
   #status { font-size: 22px; opacity: .85; text-align: center; max-width: 90vw; }
+  #choose, #bodyRow { text-align: center; }
+  #mic { font-size: 15px; opacity: .75; text-align: center; max-width: 90vw; min-height: 1em; }
   #credits { position: absolute; bottom: 10px; left: 0; right: 0; font-size: 12px; opacity: .6; text-align: center; padding: 0 12px; }
   #credits a { color: #9cf; }
   #bar { position: fixed; top: 0; left: 0; right: 0; padding: 8px; text-align: center; background: rgba(0,0,0,.55); z-index: 5; display: none; font-size: 16px; }
@@ -52,12 +54,14 @@
     <button class="small" data-bot="1">NORMAL</button>
     <button class="small" data-bot="2">HARD</button>
   </div>
+  <div id="bodyRow"><button class="small pick" id="bodyBtn">BODY TRACKING: ON</button></div>
   <div id="joinRow" style="display:none">
     <input id="codeIn" inputmode="numeric" maxlength="4" placeholder="0000">
     <button id="go">CONNECT</button>
   </div>
   <div id="code"></div>
   <div id="status"></div>
+  <div id="mic"></div>
   <div id="credits">3D models from Sketchfab, licensed CC BY 4.0:
     <a href="https://sketchfab.com/3d-models/mma-arena-7c6214ccd5a24a49becf1990a13e7747">"mma arena"</a> by local.yany,
     <a href="https://sketchfab.com/3d-models/mma-ground-and-pound-25a4f48cc84a41078aa41109f02fe3a2">"MMA Ground and Pound"</a> by mortaleiros,
@@ -82,6 +86,17 @@ const HEAD_R = 0.12, GLOVE_R = 0.09, BODY_R = 0.17, BODY_H = 0.6, BODY_DROP = 0.
 let peer = null, conn = null, isHost = false, connected = false;
 let hp = 100, remoteHp = 100, koAt = 0, ignoreHpUntil = 0, lastSend = 0;
 let stamina = 100, staminaAt = 0, vig = 0, lowBleedAt = 0;
+// where a strike landed, and what that costs: damage adds up per area (0-100). A hurt head gets rocked more easily, a hurt body
+// has less wind, hurt legs walk and kick slower
+const AREA = { chin: 'head', temple: 'head', face: 'head', forehead: 'head', head: 'head', liver: 'body', body: 'body', leg: 'legs' };
+const ZNAME = { chin: 'CHIN', temple: 'TEMPLE', face: 'FACE', forehead: 'FOREHEAD', head: 'HEAD', liver: 'LIVER', body: 'BODY', leg: 'LEG' };
+const ZMULT = { chin: 1.35, temple: 1.2, face: 1, forehead: 0.75, head: 0.7, liver: 1.4, body: 1, leg: 1 };
+const AREA_K = { head: 1, body: 1.3, legs: 2.2 };
+const myD = { head: 0, body: 0, legs: 0 }, oppD = { head: 0, body: 0, legs: 0 };
+let rockedUntil = 0, oppRocked = false, legWarned = false, lastHitAt = 0, slipAt = 0, dbgMouth = -1;
+const rocks = (dmg, zone, headArea) => AREA[zone] === 'head' && (dmg >= 20 || (zone === 'chin' && dmg >= 15) || (headArea >= 70 && dmg >= 12));
+const maxStam = () => 100 - 40 * myD.body / 100;
+const c100 = v => Math.max(0, Math.min(100, +v || 0));
 
 function status(s) { $('status').textContent = s; $('bar').textContent = s; }
 
@@ -153,6 +168,13 @@ function heartbeat() {
   }
 }
 let beatAt = 0, breathAt = 0;
+function ring() {                                // ears ringing after a shot that rocks me
+  if (!actx) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'sine'; o.frequency.value = 3100;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 2.5);
+}
 function bell(times) {
   if (!actx) return;
   for (let k = 0; k < times; k++) for (const fr of [880, 1320, 2640]) {
@@ -171,6 +193,30 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;   // filmic contrast instead of flat colour
 // headset tuning. Nothing here decides whether the game runs (that is plain WebXR): it only picks a starting point.
+// ask for full-body tracking as an optional extra: a headset that has it reports hips, knees, feet and elbows; any other ignores the request
+// The menu has a switch for it, in case a headset's tracking looks wrong.
+let bodyWant = true;
+try { bodyWant = localStorage.getItem('mmaBody') !== '0'; } catch (e) {}
+if (navigator.xr) {
+  const more = init => Object.assign({}, init, { optionalFeatures: [...((init && init.optionalFeatures) || []), 'body-tracking'] });
+  for (const fn of ['requestSession', 'offerSession']) {
+    if (typeof navigator.xr[fn] !== 'function') continue;
+    const orig = navigator.xr[fn].bind(navigator.xr);
+    try {
+      navigator.xr[fn] = (mode, init) => {
+        if (mode !== 'immersive-vr' || !bodyWant) return orig(mode, init);
+        const p = orig(mode, more(init));
+        if (fn !== 'requestSession') return p;
+        return p.catch(e => { if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e; return orig(mode, init); });   // anything odd: enter VR the plain way
+      };
+    } catch (e) {}
+  }
+}
+{
+  const b = $('bodyBtn'), show = () => { b.textContent = 'BODY TRACKING: ' + (bodyWant ? 'ON' : 'OFF'); b.classList.toggle('on', bodyWant); };
+  b.onclick = () => { bodyWant = !bodyWant; try { localStorage.setItem('mmaBody', bodyWant ? '1' : '0'); } catch (e) {} show(); };
+  show();
+}
 const Q3 = /Quest 3/.test(navigator.userAgent);                             // Quest 3 and 3S: clearer lenses and a faster chip, so blur the edges of the view less
 let fov = Q3 ? 0.5 : 1, xrRate = 0, rateCapped = false;                     // xrRate: the refresh rate the headset says the session runs at (0 = it does not say)
 function setFov(v) { fov = v; try { renderer.xr.setFoveation(v); } catch (e) {} }   // 0 = sharp everywhere, 1 = cheapest
@@ -488,7 +534,7 @@ const ctrls = [0, 1].map(i => {
 });
 const desk = [-1, 1].map(s => {
   const m = makeGlove(0x2255ff); m.scale.x = -s;                 // left as modelled, right mirrored
-  m.userData.rest = new THREE.Vector3(0.32 * s, -0.45, -0.3);    // hands down
+  m.userData.rest = new THREE.Vector3(0.26 * s, -0.27, -0.32);   // hands at chest height, so a punch travels straight at the target instead of rising through their guard
   m.userData.guard = new THREE.Vector3(0.1 * s, -0.08, -0.4);    // hands up in front of the face
   m.userData.base = m.userData.rest.clone();
   m.position.copy(m.userData.base);
@@ -526,12 +572,13 @@ const hintCv = document.createElement('canvas'); hintCv.width = 1024; hintCv.hei
 const hintTex = new THREE.CanvasTexture(hintCv); hintTex.colorSpace = THREE.SRGBColorSpace;
 const hintMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.18), new THREE.MeshBasicMaterial({ map: hintTex, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
 hintMesh.position.set(0, -0.04, -1.1); hintMesh.renderOrder = 998; hintMesh.visible = false; camera.add(hintMesh);
-let hintText = '', hintUntil = 0;
-function hint(text, sub, secs) {
+let hintText = '', hintUntil = 0, hintK = 1;
+function hint(text, sub, secs, small) {          // small: a call-out low in the view, out of the way of the fight
   hintUntil = text && secs ? performance.now() + secs * 1000 : 0;
   if (text === hintText) return;
   hintText = text; hintMesh.visible = !!text;
   if (!text) return;
+  hintK = small ? 0.55 : 1; hintMesh.position.y = small ? -0.2 : -0.04;
   const x = hintCv.getContext('2d');
   x.clearRect(0, 0, 1024, 256);
   rrect(x, 8, 8, 1008, 240, 60); x.fillStyle = 'rgba(8,10,15,0.8)'; x.fill(); x.lineWidth = 8; x.strokeStyle = '#ffd24a'; x.stroke();
@@ -539,6 +586,60 @@ function hint(text, sub, secs) {
   x.font = 'italic 900 ' + (sub ? 88 : 104) + 'px sans-serif'; x.fillText(text, 512, sub ? 98 : 134, 930);
   if (sub) { x.font = 'bold 44px sans-serif'; x.fillStyle = '#ffd24a'; x.fillText(sub, 512, 186, 930); }
   hintTex.needsUpdate = true;
+}
+function note(text, sub, secs) { if (hintText !== 'GET ON YOUR KNEES' && hintText !== 'STAND UP') hint(text, sub, secs, true); }   // a short call-out that never covers an instruction
+// damage doll: a small figure whose head, body and legs turn from green to red as that part takes damage
+function makeDoll(h) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(h / 2, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+  m.renderOrder = 996;
+  let key = '';
+  const col = v => 'hsl(' + Math.round(120 * (1 - Math.min(100, v) / 100)) + ',85%,48%)';
+  m.set = d => {
+    const k = Math.round(d.head / 5) + '|' + Math.round(d.body / 5) + '|' + Math.round(d.legs / 5);
+    if (k === key) return;
+    key = k;
+    const x = c.getContext('2d'); x.clearRect(0, 0, 64, 128); x.lineWidth = 5; x.strokeStyle = 'rgba(0,0,0,0.9)'; x.lineJoin = 'round';
+    const part = (v, draw) => { x.beginPath(); draw(); x.stroke(); x.fillStyle = col(v); x.fill(); };
+    part(d.legs, () => { x.rect(15, 78, 14, 46); x.rect(35, 78, 14, 46); });
+    part(d.body, () => { x.moveTo(8, 36); x.lineTo(56, 36); x.lineTo(50, 80); x.lineTo(14, 80); x.closePath(); });
+    part(d.head, () => { x.arc(32, 18, 14, 0, Math.PI * 2); });
+    t.needsUpdate = true;
+  };
+  m.key = () => key;
+  m.set({ head: 0, body: 0, legs: 0 });
+  return m;
+}
+const myDoll = makeDoll(0.07); myDoll.position.set(-0.222, -0.288, -0.8); myDoll.visible = false; camera.add(myDoll);
+// hit tags: where a strike landed and how hard, floating up from the spot for a moment
+const tags = [0, 1, 2, 3].map(() => {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+  s.renderOrder = 996; s.visible = false; s.userData = { c, t, age: 0, big: false }; scene.add(s);
+  return s;
+});
+let tagI = 0;
+function tag(arr, text, color, big) {
+  if (!Array.isArray(arr) || arr.length < 3) return;
+  const s = tags[tagI++ % tags.length], u = s.userData, x = u.c.getContext('2d');
+  x.clearRect(0, 0, 256, 64); x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  x.font = 'italic 900 ' + (big ? 46 : 38) + 'px sans-serif'; x.lineWidth = 9; x.strokeStyle = 'rgba(0,0,0,0.92)';
+  x.strokeText(text, 128, 34, 244); x.fillStyle = color || '#ffffff'; x.fillText(text, 128, 34, 244);
+  u.t.needsUpdate = true; u.age = 0; u.big = !!big;
+  s.position.set(arr[0], arr[1] + 0.12, arr[2]); s.scale.set(0.01, 0.01, 1); s.visible = true;
+  window.__dbg.lastTag = text; (window.__dbg.tags = window.__dbg.tags || []).push(text);
+}
+function updateTags(dt) {
+  for (const s of tags) {
+    if (!s.visible) continue;
+    const u = s.userData; u.age += dt;
+    if (u.age > 0.9) { s.visible = false; continue; }
+    s.position.y += dt * 0.25;
+    const k = (u.big ? 0.42 : 0.3) * (0.7 + 0.3 * Math.min(1, u.age / 0.08));
+    s.scale.set(k, k / 4, 1); s.material.opacity = Math.min(1, (0.9 - u.age) / 0.3);
+  }
 }
 // soft shadow under the opponent
 const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
@@ -663,6 +764,7 @@ const armGeo = new THREE.CylinderGeometry(0.042, 0.042, 1, 8);
 remote.arms = [0, 1].map(() => [new THREE.Mesh(armGeo, skin), new THREE.Mesh(armGeo, skin)]);
 remote.hands = [makeGlove(0xff2222), makeGlove(0xff2222)]; remote.hands[1].scale.x = -1;   // [left, right]
 remote.bar = makeBar(0.42, 0.026, { label: true, num: true });
+remote.doll = makeDoll(0.075); remote.doll.position.set(-0.257, 0.008, 0); remote.bar.add(remote.doll);
 remote.group.add(remote.head, remote.body, remote.hands[0], remote.hands[1], remote.bar);
 for (const a of remote.arms) remote.group.add(a[0], a[1]);
 
@@ -789,7 +891,13 @@ loader.load('models/boxing_glove.glb', g => {
   gloves.forEach((gl, i) => { gl.clear(); gl.add((i < 4 ? blue : oriented).clone()); });   // first four are mine (controllers + desktop)
 }, undefined, () => {});
 
-const skinMats = [], faceMarks = [];
+const skinMats = [], faceMarks = [], bodyMarks = [], legMarks = [];
+const HEAD_AT = [15, 35, 55, 75], BODY_AT = [25, 50, 75], LEG_AT = [30, 60];   // area damage at which each mark shows
+const JAW_AXIS = new THREE.Vector3(1, 0, 0);
+function setMouth(F, v) {                        // open the mouth: a jaw bone if the model has one, a painted mouth if not
+  if (F.jaw) F.jaw.quaternion.copy(F.jawQ0).multiply(_qa.setFromAxisAngle(JAW_AXIS, v * F.jawK));
+  else if (F.mouth) { F.mouth.visible = v > 0.06; F.mouth.scale.set(F.mouthS.x, F.mouthS.y * Math.max(0.06, v), F.mouthS.z); }
+}
 function buildFaceMarks() {                      // cuts and bruises that show up on his face as the damage adds up
   const F = boxer, u = F.headH / 1.5;
   faceMarks.length = 0;
@@ -803,19 +911,41 @@ function buildFaceMarks() {                      // cuts and bruises that show u
   const meshes = []; F.wrap.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
   const rc = new THREE.Raycaster(), back = new THREE.Vector3(0, 0, -1);
   const tex = draw => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.lineCap = 'round'; draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
-  const mark = (base, dx, dy, w, h, t, rot) => {
+  const mark = (base, dx, dy, w, h, t, rot, bone, list) => {
     const from = new THREE.Vector3(base.x + dx * u, base.y + dy * u, base.z + 0.3 * u);
     let z = base.z + 0.02 * u;
     try { rc.set(from, back); rc.far = 0.6 * u; const hit = rc.intersectObjects(meshes, false)[0]; if (hit) z = hit.point.z; } catch (e) {}
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w * u, h * u), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
     m.position.set(from.x, from.y, z + 0.003 * u); m.rotation.z = rot || 0;
-    scene.add(m); m.updateMatrixWorld(true); F.B.Head.attach(m); m.visible = false; faceMarks.push(m);
+    scene.add(m); m.updateMatrixWorld(true); (bone || F.B.Head).attach(m); m.visible = false; (list || faceMarks).push(m);
+    return m;
   };
   const line = (g, colr, wd, x0, y0, x1, y1) => { g.strokeStyle = colr; g.lineWidth = wd; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
   mark(eR, 0, -0.022, 0.05, 0.034, tex(g => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 30); r.addColorStop(0, 'rgba(70,10,55,0.8)'); r.addColorStop(1, 'rgba(90,20,40,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }));   // 80: swelling under one eye
   mark(eL, 0.004, 0.027, 0.04, 0.03, tex(g => { line(g, '#2a0000', 8, 14, 16, 44, 27); line(g, '#9a0c0c', 3, 14, 16, 44, 27); line(g, '#7a0505', 3, 41, 27, 45, 44); line(g, '#7a0505', 3, 45, 44, 43, 60); }), 0.25);   // 60: cut over the other
   mark(mid, 0, -0.058, 0.03, 0.05, tex(g => { line(g, '#6e0303', 5, 23, 6, 20, 34); line(g, '#6e0303', 4, 20, 34, 22, 58); line(g, '#6e0303', 5, 42, 6, 45, 40); }));   // 42: bloody nose
   mark(mid, 0.012, -0.1, 0.022, 0.045, tex(g => { line(g, '#6e0303', 10, 30, 6, 34, 58); }));   // 25: split lip
+  // the mouth opens with the player's voice: a model with a jaw bone moves that, the others get a painted mouth over the lips
+  F.jaw = null; F.mouth = null;
+  F.wrap.traverse(o => { if (!F.jaw && o.isBone && /^LOWER_JAW/.test(o.name)) F.jaw = o; });
+  if (F.jaw) { F.jawQ0 = F.jaw.quaternion.clone(); F.jawK = (CHARS[F.char] && CHARS[F.char].jaw) || 0.5; }
+  else {
+    const ell = (g, c, x, y, rx, ry) => { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
+    F.mouth = mark(mid, 0, (CHARS[F.char] && CHARS[F.char].mouth) || -0.072, 0.046, 0.034, tex(g => { ell(g, '#150305', 32, 32, 29, 27); ell(g, '#ece5d8', 32, 14, 19, 6); ell(g, '#8a2028', 32, 47, 17, 9); }), 0, null, []);
+    F.mouthS = F.mouth.scale.clone();
+  }
+  // bruises: his ribs and belly, and the front of each thigh
+  bodyMarks.length = 0; legMarks.length = 0;
+  const wp = b => b.getWorldPosition(new THREE.Vector3());
+  const bru = () => tex(g => { const r = g.createRadialGradient(30, 34, 3, 32, 32, 30); r.addColorStop(0, 'rgba(96,14,48,0.85)'); r.addColorStop(0.55, 'rgba(120,26,40,0.5)'); r.addColorStop(1, 'rgba(120,30,40,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
+  const sps = F.spineBones;
+  if (sps.length) {
+    const lo = sps[0], hi = sps[Math.min(1, sps.length - 1)];
+    mark(wp(hi), -0.085, -0.02, 0.11, 0.085, bru(), 0.3, hi, bodyMarks);     // 25: over his liver
+    mark(wp(hi), 0.08, 0.03, 0.1, 0.08, bru(), -0.4, hi, bodyMarks);         // 50: the other ribs
+    mark(wp(lo), 0.01, 0.0, 0.13, 0.09, bru(), 0, lo, bodyMarks);            // 75: his belly
+  }
+  for (const [U, L] of [[F.B.LeftUpLeg, F.B.LeftLeg], [F.B.RightUpLeg, F.B.RightLeg]]) mark(wp(U).lerp(wp(L), 0.45), 0, 0, 0.1, 0.13, bru(), 0, U, legMarks);
 }
 const FACE_AT = [80, 60, 42, 25];
 const BONES = ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand',
@@ -835,7 +965,7 @@ function rigFighter(F, m, opts = {}) {
   m.position.set(-hipsW.x, -footY + 0.08, -hipsW.z);
   wrap.updateMatrixWorld(true);
   const wq = b => b.getWorldQuaternion(new THREE.Quaternion()), wp = b => b.getWorldPosition(new THREE.Vector3());
-  F.wrap = wrap; F.B = B; F.isMe = isMe;
+  F.wrap = wrap; F.B = B; F.isMe = isMe; F.isRef = !!opts.ref; F.ex = null; F.rock = false;
   F.headH = wp(B.Head).y;
   F.headQ0 = wq(B.Head); F.hipsQ0 = wq(B.Hips);
   F.hipsPos0 = B.Hips.position.clone();
@@ -962,8 +1092,27 @@ function poseDown(F, fall, byaw, an) {           // knocked out: he topples back
   }
   rotWorld(B.Head, _up2, 0.55 * k * (F.fallRoll < 0 ? -1 : 1));           // head rolls to the side
 }
+const _pj = new THREE.Vector3(), _pm = new THREE.Vector3();
+function legPole(U, foot, ex, o) {               // which way the knee points: forward, or toward where tracking has the knee
+  _pole.copy(_fwd);
+  if (!ex) return;
+  U.getWorldPosition(_pm).add(foot).multiplyScalar(0.5);
+  _pj.set(ex[o], ex[o + 1], ex[o + 2]).sub(_pm);
+  if (_pj.lengthSq() > 0.0016) _pole.copy(_pj).normalize();
+}
+function armPole(F, U, hand, sign, ex, o) {      // which way the elbow points: down and out, pulled toward the cuff of the glove (the forearm runs back from the fist)
+  _pole.copy(_side).multiplyScalar(sign * 0.5); _pole.y -= 1; _pole.normalize();
+  if (ex) {
+    U.getWorldPosition(_pm).add(hand.position).multiplyScalar(0.5);
+    _pj.set(ex[o], ex[o + 1], ex[o + 2]).sub(_pm);
+    if (_pj.lengthSq() > 0.0016) { _pole.copy(_pj).normalize(); return; }
+  }
+  if (F.isRef) return;
+  _pj.set(0, 0, 1).applyQuaternion(hand.quaternion);
+  _pole.multiplyScalar(0.55).add(_pj);
+}
 function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
-  const B = F.B, w = F.wrap, fs = F.flinch;
+  const B = F.B, w = F.wrap, fs = F.flinch, ex = fall ? null : F.ex;
   F.maxHeadY = Math.max(F.maxHeadY, Math.min(hd.y, 2.1));                 // learn the player's standing height
   // the torso turns after the head, not with it: you can see him look around
   if (F.bodyYaw === null) F.bodyYaw = ryaw;
@@ -974,6 +1123,7 @@ function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
   // the hips trail the head, so moving or slipping the head makes the body lean instead of slide
   const an = F.anchor;
   if (fall) { /* stays where he dropped */ }
+  else if (ex) { an.set(ex[0], 0, ex[2]); F.anchorInit = true; }           // tracked hips: the body stands where the real one does
   else if (!F.anchorInit || Math.hypot(hd.x - an.x, hd.z - an.z) > 1.0) { an.set(hd.x, 0, hd.z); F.anchorInit = true; }
   else {
     const k = 1 - Math.exp(-dt * 7);
@@ -1016,6 +1166,10 @@ function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
     }
   }
   _footL.copy(F.steps[0].p); _footR.copy(F.steps[1].p);
+  if (ex) {                                                                // tracked feet go where the real ones are
+    _footL.set(ex[9], Math.max(floorY, ex[10]), ex[11]); _footR.set(ex[12], Math.max(floorY, ex[13]), ex[14]);
+    F.steps[0].p.copy(_footL); F.steps[1].p.copy(_footR); F.steps[0].t = F.steps[1].t = -1;
+  }
   const kicking = Array.isArray(rk) && rk.length >= 4;
   if (kicking) (rk[3] < 0 ? _footL : _footR).set(+rk[0], +rk[1], +rk[2]);
 
@@ -1026,12 +1180,17 @@ function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
     if (fs.head) _T.addScaledVector(fs.dir, 0.09 * env); else _T.y -= 0.05 * env;
     if (fs.dur > 0.5) _T.y -= 0.1 * env;                                  // rocked: his knees dip
   }
+  if (F.rock) {                                                            // still rocked: he sways on unsteady legs
+    const tt = performance.now() / 1000;
+    _T.addScaledVector(_side, Math.sin(tt * 5.3) * 0.035); _T.y -= 0.045 + Math.sin(tt * 3.1) * 0.015;
+  }
   const shiftHips = (x, y, z) => {
     B.Hips.getWorldPosition(_bb); _bb.x += x; _bb.y += y; _bb.z += z;
     B.Hips.parent.worldToLocal(_bb); B.Hips.position.copy(_bb); B.Hips.updateMatrixWorld(true);
   };
   B.Head.getWorldPosition(_ba);
-  shiftHips(0, _T.y - _ba.y, 0);                                          // height first: ducking bends the knees
+  if (ex) { B.Hips.getWorldPosition(_bb); shiftHips(0, Math.max(0.25, Math.min(_T.y - 0.25, ex[1])) - _bb.y, 0); }   // tracked hips: bowing bends the waist, squatting bends the knees
+  else shiftHips(0, _T.y - _ba.y, 0);                                     // height first: ducking bends the knees
   const sp = F.spineBones;
   for (let i = 0; i < sp.length; i++) {                                   // then bend the spine, a share per bone, toward the head
     B.Head.getWorldPosition(_ba); sp[i].getWorldPosition(_bb);
@@ -1072,17 +1231,75 @@ function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
   shiftHips(_T.x - _ba.x, _T.y - _ba.y, _T.z - _ba.z);                    // close whatever gap is left so the head is exact
   setWorldQuat(B.Head, _hq); B.Head.updateMatrixWorld(true);
   // legs: knees forward; arms: elbows down and out
-  solveLimb(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _footL, _fwd);
-  solveLimb(B.RightUpLeg, B.RightLeg, B.RightFoot, _footR, _fwd);
-  _pole.copy(_side).multiplyScalar(-0.5); _pole.y -= 1;
-  solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(hands[0]), _pole);
-  _pole.copy(_side).multiplyScalar(0.5); _pole.y -= 1;
-  solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(hands[1]), _pole);
+  legPole(B.LeftUpLeg, _footL, ex, 3); solveLimb(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _footL, _pole);
+  legPole(B.RightUpLeg, _footR, ex, 6); solveLimb(B.RightUpLeg, B.RightLeg, B.RightFoot, _footR, _pole);
+  armPole(F, B.LeftArm, hands[0], -1, ex, 15); solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(hands[0]), _pole);
+  armPole(F, B.RightArm, hands[1], 1, ex, 18); solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(hands[1]), _pole);
+}
+
+// ---------- voice chat: a peer-to-peer audio call next to the data link; how wide the mouth is open travels with the pose ----------
+const voice = { stream: null, real: false, ready: null, call: null, el: null, an: null, buf: null, level: 0, muted: false, on: false, fake: -1 };
+function micNote() { $('mic').textContent = bot ? '' : voice.real ? 'Microphone on: you can talk to your opponent' : 'No microphone: you will hear them, they will not hear you. To talk, allow the microphone in the browser and reload.'; }
+function micStart() {                             // asked once, on HOST or JOIN: the browser shows its own permission prompt
+  if (voice.ready) return voice.ready;
+  const md = navigator.mediaDevices;
+  voice.ready = (md && md.getUserMedia ? md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }) : Promise.reject(new Error('no microphone')))
+    .then(s => {
+      voice.stream = s; voice.real = true; audio();
+      try { voice.an = actx.createAnalyser(); voice.an.fftSize = 512; voice.buf = new Uint8Array(512); actx.createMediaStreamSource(s).connect(voice.an); } catch (e) { voice.an = null; }
+    }, () => {                                    // no microphone, or the player said no: a silent line, so they still hear the other side
+      audio(); voice.real = false;
+      try { voice.stream = actx.createMediaStreamDestination().stream; } catch (e) { voice.stream = null; }
+    })
+    .then(micNote);
+  return voice.ready;
+}
+function voiceWire(c) {
+  voice.call = c;
+  c.on('stream', s => {
+    if (!voice.el) { voice.el = new Audio(); voice.el.autoplay = true; }
+    voice.el.srcObject = s;
+    const p = voice.el.play(); if (p && p.catch) p.catch(() => {});
+    voice.on = true;
+  });
+  c.on('close', () => { if (voice.call === c) { voice.call = null; voice.on = false; } });
+  c.on('error', () => {});
+}
+function voiceCall() {                            // the player who joined rings the host once the data link is open
+  if (bot || isHost || !peer || !conn) return;
+  micStart().then(() => {
+    if (!voice.stream || voice.call || !conn || !conn.open) return;
+    const c = peer.call(conn.peer, voice.stream);
+    if (c) voiceWire(c);
+  });
+}
+function voiceAnswer(c) {                         // the host picks up, but only for the player it is already fighting
+  if (!conn || c.peer !== conn.peer || voice.call) { try { c.close(); } catch (e) {} return; }
+  micStart().then(() => { voiceWire(c); c.answer(voice.stream || undefined); });
+}
+function voiceEnd() { if (voice.call) { try { voice.call.close(); } catch (e) {} } voice.call = null; voice.on = false; }
+function toggleMic() {
+  if (bot || !connected) return;
+  if (!voice.real) { note('NO MICROPHONE', 'ALLOW IT IN THE BROWSER', 2); return; }
+  voice.muted = !voice.muted;
+  for (const t of voice.stream.getAudioTracks()) t.enabled = !voice.muted;
+  note(voice.muted ? 'MIC OFF' : 'MIC ON', '', 1.2);
+}
+function voiceLevel(dt) {                         // how wide my mouth is open right now, from how loud the microphone is
+  let v = 0;
+  if (voice.fake >= 0) v = voice.fake;
+  else if (voice.an && voice.real && !voice.muted) {
+    voice.an.getByteTimeDomainData(voice.buf);
+    let s = 0;
+    for (let i = 0; i < voice.buf.length; i++) { const x = (voice.buf[i] - 128) / 128; s += x * x; }
+    v = Math.min(1, Math.max(0, (Math.sqrt(s / voice.buf.length) - 0.012) * 8));
+  }
+  voice.level += (v - voice.level) * Math.min(1, dt * (v > voice.level ? 30 : 10));   // opens fast, closes a little slower
 }
 
 // ---------- networking ----------
-$('host').onclick = () => { audio(); isHost = true; $('botRow').style.display = 'none'; $('choose').style.display = 'none'; startHost(); };
-$('join').onclick = () => { audio(); $('botRow').style.display = 'none'; $('choose').style.display = 'none'; $('joinRow').style.display = 'block'; $('codeIn').focus(); };
+$('host').onclick = () => { audio(); micStart(); isHost = true; $('botRow').style.display = $('bodyRow').style.display = 'none'; $('choose').style.display = 'none'; startHost(); };
+$('join').onclick = () => { audio(); micStart(); $('botRow').style.display = $('bodyRow').style.display = 'none'; $('choose').style.display = 'none'; $('joinRow').style.display = 'block'; $('codeIn').focus(); };
 $('go').onclick = joinRoom;
 $('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
 
@@ -1092,6 +1309,7 @@ function startHost() {
   peer = new Peer('mma-room-' + code);
   peer.on('open', () => { $('code').textContent = code; status('Waiting for opponent — give them this code'); });
   peer.on('connection', c => { if (conn && conn.open) { c.close(); return; } setupConn(c); });
+  peer.on('call', voiceAnswer);
   peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
   peer.on('error', e => {
     if (e.type === 'unavailable-id') { peer.destroy(); startHost(); }   // code taken, roll again
@@ -1113,13 +1331,13 @@ function setupConn(c) {
   conn = c;
   c.on('open', onConnected);
   c.on('data', onData);
-  c.on('close', () => { connected = false; remote.group.visible = false; remote.seen = false; status('Opponent disconnected — reload to play again'); });
+  c.on('close', () => { voiceEnd(); connected = false; remote.group.visible = false; remote.seen = false; status('Opponent disconnected — reload to play again'); });
   c.on('error', e => status('Connection error: ' + (e.type || e)));
 }
 
 let vrButtonAdded = false;
-const HELP = 'VR: punch, block with your gloves, squeeze one GRIP to kick, to shoot a takedown squeeze BOTH grips while you really duck and step in (drop both hands to stuff theirs). When the fight goes to the mat, get on your knees. Left stick walks, right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move';
-function onConnected() { enterFight('Connected — press ENTER VR.  ' + HELP); }
+const HELP = 'VR: punch (harder and cleaner = more damage: chin, temple and liver hurt most), block with your gloves and forearms, really duck and lean to make strikes miss. Squeeze one GRIP to kick, to shoot a takedown squeeze BOTH grips while you duck and step in (drop both hands to stuff theirs). When the fight goes to the mat, get on your knees. Left stick walks (slowly when you are in range), right stick turns. On your back: hold both grips to get up.  Desktop: click = punch, F = kick, T = takedown, C = sprawl, G = get up, right mouse / Space = guard, WASD = move, Shift = duck, Q / E = lean';
+function onConnected() { enterFight('Connected — press ENTER VR. You can talk to each other: B or Y on a controller (or M) mutes your microphone.  ' + HELP); voiceCall(); }
 function enterFight(text) {
   connected = true;
   qHold = performance.now() + 8000;             // let shaders compile before judging the frame rate
@@ -1139,13 +1357,20 @@ function onData(d) {
   const now = performance.now();
   if (d.t === 's') {
     remote.target = d;
+    remote.mouthT = Math.max(0, Math.min(1, +d.m || 0));
+    if (!bot) { if (Array.isArray(d.d)) { oppD.head = c100(d.d[0]); oppD.body = c100(d.d[1]); oppD.legs = c100(d.d[2]); } oppRocked = !!d.rk; }
     if (!bot && Number.isInteger(d.c) && d.c >= 0 && d.c < CHARS.length && d.c !== remoteChar) { remoteChar = d.c; applyChars(); }
     if (!isHost && typeof d.el === 'number' && Math.abs((now - fightStart) - d.el) > 300) fightStart = now - d.el;
     if (now > ignoreHpUntil && typeof d.hp === 'number') remoteHp = d.hp;
   } else if (d.t === 'hit') {
     if (hp > 0 && remoteHp > 0) {
       const dmg = Math.max(1, Math.min(30, Math.round(+d.damage || 0))), r = curRound();
-      r.taken += dmg; r.absorbed++; lastIn = { damage: dmg, head: !!d.head };
+      const zone = AREA[d.z] ? d.z : (d.head ? 'head' : 'body'), ar = AREA[zone];
+      r.taken += dmg; r.absorbed++; lastIn = { damage: dmg, head: !!d.head }; lastHitAt = now;
+      myD[ar] = Math.min(100, myD[ar] + dmg * AREA_K[ar]);
+      if (rocks(dmg, zone, myD.head) && now > rockedUntil + 2500) { rockedUntil = now + 2400 + dmg * 30; ring(); note('ROCKED!', 'COVER UP', 1.4); }   // dazed: tunnel vision, slow feet, weak punches
+      else if (zone === 'liver' && dmg >= 11) { stamina = Math.max(0, stamina - 35); staminaAt = now + 900; breath(); note('LIVER SHOT', 'YOU ARE WINDED', 1.3); }
+      else if (ar === 'legs' && myD.legs >= 60 && !legWarned) { legWarned = true; note('YOUR LEG IS HURT', 'YOU MOVE SLOWER', 1.6); }
       if (d.head && (dmg >= 14 || hp < 55)) bleed(d.p, dmg, true);          // early on a shot only sprays sweat; blood comes with damage
       hp = Math.max(0, hp - dmg);
       vig = Math.min(1, 0.45 + dmg / 40); cheer(dmg / 120, 0.5); if (dmg >= 18) ooh(0.35);
@@ -1176,7 +1401,9 @@ function onData(d) {
 
 function reset() {
   hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false; remote.fall = 0; clearBlood();
-  if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; bot.shot = 0; bot.tdAt = 0; }
+  for (const k in myD) myD[k] = oppD[k] = 0;
+  rockedUntil = 0; oppRocked = false; legWarned = false;
+  if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; bot.shot = 0; bot.tdAt = 0; bot.rock = 0; for (const k in bot.d) bot.d[k] = 0; }
   hint(''); body.shootUntil = 0; body.wantStand = false;
   if (gnd.on) standUp();
   gnd.pending = gnd.incoming = null; gnd.cool = 0; ref.act = '';
@@ -1184,7 +1411,7 @@ function reset() {
   fightStart = performance.now() + 3500;         // a few seconds to square up before the first bell
   lastPhase = ''; resting = true; stamina = 100; vig = 0;
   cardUntil = 0; pendingCard = null; cardFor = -1; slowUntil = 0; newStats();
-  lastOut = { damage: 0, head: false }; lastIn = { damage: 0, head: false };
+  lastOut = { damage: 0, head: false }; lastIn = { damage: 0, head: false }; stats.slips = 0;
   if (crowdGain) cheer(0.15, 2.5);
 }
 
@@ -1222,7 +1449,7 @@ function startKick(side, height) {               // foot swings from the floor t
   kick.target.copy(_p).addScaledVector(_fwd, kick.knee ? 0.6 : 1.15);
   kick.target.y = kick.knee ? Math.min(1.2, Math.max(0.8, y)) : Math.max(0.25, Math.min(1.85, y));
   kick.side = side; kick.t = 0; kick.hit = false; kick.last = now;
-  kick.power = 0.55 + 0.45 * stamina / 100; stamina = Math.max(0, stamina - 15); staminaAt = now;
+  kick.power = (0.55 + 0.45 * stamina / 100) * (1 - 0.4 * myD.legs / 100); stamina = Math.max(0, stamina - 15); staminaAt = now;   // tired or hurt legs kick softer
 }
 for (const c of ctrls) {
   c.addEventListener('squeezestart', () => {
@@ -1250,7 +1477,7 @@ const BOT_LEVELS = [
 ];
 function startBot(level) {
   audio();
-  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0 };
+  bot = { L: BOT_LEVELS[level], pos: new THREE.Vector3(0, 0, -1), hp: 100, atk: null, next: 2, stun: 0, recoil: 0, low: false, guardT: 3, yaw: Math.PI, slip: null, slipCd: 0, idleT: 2, shot: 0, tdAt: 0, rock: 0, mouth: 0, d: { head: 0, body: 0, legs: 0 } };
   isHost = true;
   remoteChar = (myChar + 1 + Math.floor(Math.random() * (CHARS.length - 1))) % CHARS.length; applyChars();   // the bot is never the fighter I picked
   enterFight('Fighting the ' + bot.L.name + ' bot — press ENTER VR.  ' + HELP);
@@ -1267,16 +1494,25 @@ window.__dbg.bot = () => bot;
 window.__dbg.shoot = () => { if (bot) { bot.shot = 0.001; } };
 window.__dbg.up = () => standUp();
 window.__dbg.key = (c, on) => { keys[c] = !!on; };
-window.__dbg.hit = (dmg, head) => { camera.getWorldPosition(_p); onData({ t: 'hit', damage: dmg, head: !!head, p: [_p.x, _p.y - 0.05, _p.z - 0.1] }); };
+window.__dbg.hit = (dmg, head, z) => { camera.getWorldPosition(_p); onData({ t: 'hit', damage: dmg, head: !!head, z, p: [_p.x, _p.y - 0.05, _p.z - 0.1] }); };
+window.__dbg.dmg = () => ({ me: Object.assign({}, myD), opp: Object.assign({}, oppD), rocked: performance.now() < rockedUntil, oppRocked, stamina, maxStam: maxStam(), slips: stats.slips || 0, tunnel: tunnel.material.opacity,
+  marks: [faceMarks, bodyMarks, legMarks].map(l => l.map(m => m.visible ? 1 : 0).join('')), dolls: [myDoll.key(), remote.doll.key()], mouth: boxer.mouth ? boxer.mouth.visible : boxer.jaw ? 'jaw' : null });
+window.__dbg.voice = voice; window.__dbg.fakeBody = a => { bodyEx.fake = a; };
+window.__dbg.mouth = v => { dbgMouth = v; };
+window.__dbg.net = () => ({ connected, isHost, open: !!(conn && conn.open), call: !!voice.call, callOpen: !!(voice.call && voice.call.open), voiceOn: voice.on, real: voice.real, remoteM: remote.mouthT, ex: !!boxer.ex, hasX: !!(remote.target && remote.target.x) });
 window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, quality, stats, faceMarks: faceMarks.length, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
 for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
 function botReceive(msg) {                        // what the bot does with the messages I would send a human
   if (msg.t === 'td') { bot.tdAt = performance.now() + 420; return; }      // he needs a moment to react to my shot
   if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
   bot.hp = Math.max(0, bot.hp - msg.damage);
+  const zone = AREA[msg.z] ? msg.z : (msg.head ? 'head' : 'body'), ar = AREA[zone], tNow = performance.now();
+  bot.d[ar] = Math.min(100, bot.d[ar] + msg.damage * AREA_K[ar]);
   if (gnd.on) gnd.botEsc -= 0.5;                                 // every clean shot keeps him down a little longer
-  const big = msg.damage >= 22;                                  // a heavy shot leaves him rocked
-  bot.stun = big ? 0.9 : 0.3; bot.recoil = big ? 1.6 : 1;
+  const big = rocks(msg.damage, zone, bot.d.head) && tNow > bot.rock + 2500;   // a heavy or well-placed head shot leaves him rocked
+  bot.stun = big ? 1.5 : 0.3; bot.recoil = big ? 1.6 : 1; bot.mouth = 1;
+  if (big) bot.rock = tNow + 2600;
+  if (zone === 'liver' && msg.damage >= 11) { bot.stun = Math.max(bot.stun, 1.1); bot.next += 1.2; }   // winded
   if (bot.atk && bot.atk.t < bot.L.windup) bot.atk = null;     // a clean hit interrupts a punch he was loading
 }
 const _bh = new THREE.Vector3(), _bF = new THREE.Vector3(), _bS = new THREE.Vector3(), _bg = [new THREE.Vector3(), new THREE.Vector3()];
@@ -1287,18 +1523,22 @@ const pickStyle = head => { const r = Math.random(); return r < 0.55 ? 0 : r < 0
 function botStrike(a, g, vr) {                    // his glove/foot is at g: did I block it, or did it land?
   const at = [r3(g.x), r3(g.y), r3(g.z)];
   for (let i = 0; i < 2; i++) {
-    (vr ? ctrls[i].userData.glove : desk[i]).getWorldPosition(_pg);
-    if (_pg.distanceTo(g) < (a.kick ? 0.25 : 0.22)) { a.done = true; onData({ t: 'block', p: at }); return; }
+    const o = vr ? ctrls[i].userData.glove : desk[i];
+    o.getWorldPosition(_pg);
+    if (guardDist(g, _pg, o.getWorldQuaternion(_q)) < (a.kick ? 0.25 : 0.22)) { a.done = true; onData({ t: 'block', p: at }); return; }   // caught on a glove or a forearm
   }
   camera.getWorldPosition(_pg);
-  let dmg = 0, head = false;
-  if (_pg.distanceTo(g) < HEAD_R + GLOVE_R + 0.02) { dmg = bot.L.dmg * (a.kick ? 1.6 : 1); head = true; }
+  let dmg = 0, head = false, zone = 'body';
+  const pw = bot.L.dmg * (1 - 0.3 * bot.d.body / 100);                      // body damage takes the sting out of his strikes
+  if (_pg.distanceTo(g) < HEAD_R + GLOVE_R + 0.02) { head = true; zone = headZone(g, _pg, camera.getWorldQuaternion(_q)); dmg = pw * (a.kick ? 1.6 : 1) * (0.7 + 0.3 * ZMULT[zone]); }
   else {
     const hr = Math.hypot(g.x - _pg.x, g.z - _pg.z), by = _pg.y - BODY_DROP;
-    if (hr < BODY_R + GLOVE_R + 0.03 && Math.abs(g.y - by) < BODY_H / 2 + GLOVE_R) dmg = bot.L.dmg * (a.kick ? 1.2 : 0.6);
-    else if (a.kick && hr < 0.28 && g.y < by - BODY_H / 2) dmg = bot.L.dmg * 0.6;
+    if (hr < BODY_R + GLOVE_R + 0.03 && g.y - by < BODY_H / 2 + 0.01 && by - g.y < BODY_H / 2 + GLOVE_R) {   // the body stops at the shoulders: chin height is a head shot or a miss
+      camera.getWorldDirection(_zc); const yawMe = Math.atan2(-_zc.x, -_zc.z);
+      zone = bodyZone(g, _zc.set(_pg.x, by, _pg.z), yawMe); dmg = pw * (a.kick ? 1.2 : 0.6) * (zone === 'liver' ? 1.25 : 1);
+    } else if (a.kick && hr < 0.28 && g.y < by - BODY_H / 2) { zone = 'leg'; dmg = pw * 0.6; }
   }
-  if (dmg) { a.done = true; onData({ t: 'hit', damage: Math.round(dmg), head, p: at }); }
+  if (dmg) { a.done = true; onData({ t: 'hit', damage: Math.round(dmg), head, z: zone, p: at }); }
 }
 function updateBot(dt, vr) {
   const L = bot.L, tNow = performance.now();
@@ -1320,7 +1560,7 @@ function updateBot(dt, vr) {
   }
   const sh = bot.shot ? Math.min(1, bot.shot / 0.3) : 0;
   if (alive && !bot.atk) {                                        // footwork: hold punching range, circle a little
-    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) - (bot.stun ? 0.8 : 0);   // hurt: slower on his feet
+    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) * (1 - 0.55 * bot.d.legs / 100) - (bot.stun ? 0.8 : 0);   // hurt, or kicked in the legs: slower on his feet
     const c = Math.sin(tNow / 1700) * 0.25;
     bot.pos.x += (dx * v - dz * c) * dt; bot.pos.z += (dz * v + dx * c) * dt;
     clampCage(bot.pos, CAGE_AP - 0.5);
@@ -1347,7 +1587,8 @@ function updateBot(dt, vr) {
      .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1 + 0.2 * sh).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
   bot.guardT -= dt;                                               // guard: mostly high, sometimes low
   if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
-  const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0) - 0.3 * sh;   // hurt: the hands start to drop
+  bot.mouth = Math.max(0, bot.mouth - dt * 3);
+  const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0) - 0.3 * sh - (tNow < bot.rock ? 0.26 : 0);   // hurt: the hands start to drop; rocked: they drop a lot
   _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
   _bg[1].copy(_bh).addScaledVector(_bF, 0.27).addScaledVector(_bS, 0.11); _bg[1].y += gy - 0.03;
   for (let i = 0; i < 2; i++) {                                   // hands are never still; fists point up in the guard
@@ -1366,14 +1607,20 @@ function updateBot(dt, vr) {
       if (!head) target.y -= kickIt ? (Math.random() < 0.5 ? 0.5 : 1.0) : 0.45;
       const style = kickIt ? 0 : pickStyle(head);
       if (style === 2) target.y -= 0.1;                            // uppercut goes for the chin
-      bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, done: false, style };
-      bot.next = L.gap[0] + Math.random() * (L.gap[1] - L.gap[0]);
+      bot.atk = { kick: kickIt, hand: Math.random() < 0.5 ? 0 : 1, t: 0, target, tl: rig.worldToLocal(target.clone()), h0: camera.position.clone(), head, done: false, style };
+      bot.next = (L.gap[0] + Math.random() * (L.gap[1] - L.gap[0])) * (1 + 0.6 * bot.d.body / 100);          // a hurt body needs longer between attacks
     }
   }
   let kpose;
   if (bot.atk) {
     const a = bot.atk; a.t += dt;
     const W = L.windup * (a.kick ? 1.2 : 1), S = a.kick ? 0.2 : 0.14, R = 0.3;
+    if (a.t < W + S && a.tl) {                                    // the strike follows my feet (the stick) but not my head: only really ducking or leaning makes it miss
+      a.target.copy(a.tl); rig.localToWorld(a.target);
+      _bc2.set(bot.pos.x, 1.4, bot.pos.z);
+      const reach = a.kick ? 1.5 : 1.3, dd = a.target.distanceTo(_bc2);
+      if (dd > reach) a.target.sub(_bc2).multiplyScalar(reach / dd).add(_bc2);                               // unless I got right out of his reach
+    }
     let from = _bg[a.hand], g = _bs;
     if (a.kick) { from = _bfoot.copy(bot.pos).addScaledVector(_bS, a.hand ? 0.12 : -0.12); from.y = 0.1; }
     if (a.t < W) {                                                // wind-up you can see coming
@@ -1388,13 +1635,17 @@ function updateBot(dt, vr) {
         g.set(v * v * from.x + 2 * u * v * _bc2.x + u * u * a.target.x, v * v * from.y + 2 * u * v * _bc2.y + u * u * a.target.y, v * v * from.z + 2 * u * v * _bc2.z + u * u * a.target.z);
       }
       if (!a.kick && _bd2.subVectors(a.target, from).lengthSq() > 1e-6) _gq[a.hand].setFromUnitVectors(_negZ, _bd2.normalize());   // fist points where it is going
+      bot.mouth = Math.max(bot.mouth, 0.55);                                 // he breathes out as he throws
       if (!a.done && alive) botStrike(a, g, vr);
-    } else if (a.t < W + S + R) g.lerpVectors(a.target, from, (a.t - W - S) / R);
+    } else if (a.t < W + S + R) {
+      if (!a.slipChk) { a.slipChk = true; if (!a.done && a.head && alive && camera.position.distanceTo(a.h0) > 0.13) slipped(true); }   // it went past because I really moved my head
+      g.lerpVectors(a.target, from, (a.t - W - S) / R);
+    }
     else {
       g = null;
       if (!a.kick && !a.combo && alive && Math.random() < L.combo) {         // follow up with the other hand
-        const target = _p.clone(); if (Math.random() < 0.5) target.y -= 0.45;
-        bot.atk = { kick: false, hand: 1 - a.hand, t: W * 0.55, target, done: false, combo: true, style: pickStyle(false) };
+        const target = _p.clone(), low = Math.random() < 0.5; if (low) target.y -= 0.45;
+        bot.atk = { kick: false, hand: 1 - a.hand, t: W * 0.55, target, tl: rig.worldToLocal(target.clone()), h0: camera.position.clone(), head: !low, done: false, combo: true, style: pickStyle(false) };
       } else bot.atk = null;
     }
     if (g) { if (a.kick) kpose = [g.x, g.y, g.z, a.hand ? 1 : -1]; else _bg[a.hand].copy(g); }
@@ -1405,6 +1656,7 @@ function updateBot(dt, vr) {
   remote.target = { h: [_bh.x, _bh.y, _bh.z, _botQ.x, _botQ.y, _botQ.z, _botQ.w],
     l: [_bg[0].x, _bg[0].y, _bg[0].z, _gq[0].x, _gq[0].y, _gq[0].z, _gq[0].w],
     r: [_bg[1].x, _bg[1].y, _bg[1].z, _gq[1].x, _gq[1].y, _gq[1].z, _gq[1].w], k: kpose };
+  remote.mouthT = bot.mouth;
   remoteHp = bot.hp;
 }
 
@@ -1412,7 +1664,7 @@ function updateBot(dt, vr) {
 let yaw = 0, pitch = 0, nextHand = 0;
 const keys = {};
 let kickSide = 1;
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) { audio(); kickSide = -kickSide; startKick(kickSide); } if (e.code === 'KeyT' && !e.repeat) { audio(); tryTakedown(); } });
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyF' && !e.repeat) { audio(); kickSide = -kickSide; startKick(kickSide); } if (e.code === 'KeyT' && !e.repeat) { audio(); tryTakedown(); } if (e.code === 'KeyM' && !e.repeat) toggleMic(); });
 addEventListener('keyup', e => { keys[e.code] = false; });
 let guardMouse = false;
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -1471,6 +1723,64 @@ function solveArm(S, H, sign, upper, fore) {     // two-bone IK, elbow pushed do
   setSeg(upper, S, _e); setSeg(fore, _e, H);
 }
 const handState = [0, 1].map(() => ({ prev: new THREE.Vector3(), has: false, lastHit: 0 }));
+const _fa = new THREE.Vector3(), _fb = new THREE.Vector3(), _zl = new THREE.Vector3(), _zq = new THREE.Quaternion(), _zc = new THREE.Vector3();
+function guardDist(p, gp, gq, gloveOnly) {       // how close a point is to a guard: the glove, and the forearm that runs back from it (a bot guards with his gloves only)
+  if (gloveOnly) return p.distanceTo(gp);
+  _fa.set(0, 0, 0.27).applyQuaternion(gq);
+  const t = Math.max(0, Math.min(1, _fb.subVectors(p, gp).dot(_fa) / _fa.lengthSq()));
+  return _fb.copy(gp).addScaledVector(_fa, t).distanceTo(p) + t * 0.06;   // the forearm is thinner than the glove
+}
+function headZone(p, hpos, hq) {                 // which part of the head a strike arrived at, from its direction off the middle of the skull
+  _zl.subVectors(p, hpos).applyQuaternion(_zq.copy(hq).invert());
+  const n = _zl.length() || 1, x = _zl.x / n, y = _zl.y / n, z = _zl.z / n;
+  if (z > 0.55) return 'head';                   // round the back: mostly skull
+  if (y < -0.35) return 'chin';
+  if (Math.abs(x) > 0.6) return 'temple';
+  if (y > 0.45) return 'forehead';
+  return 'face';
+}
+function bodyZone(p, b, ryaw) {                  // the liver sits low on their right side
+  const side = (p.x - b.x) * Math.cos(ryaw) - (p.z - b.z) * Math.sin(ryaw), up = p.y - b.y;
+  return side > 0.04 && up > -0.24 && up < 0.06 ? 'liver' : 'body';
+}
+function slipped(vsBot) {                        // a strike went past because I really moved my head out of its way
+  const now = performance.now();
+  if (now - slipAt < 700 || !remote.seen) return;
+  slipAt = now; stamina = Math.min(maxStam(), stamina + 8);
+  camera.getWorldPosition(_zc); _zl.copy(remote.head.position).sub(_zc); _zl.y = 0;
+  if (_zl.lengthSq() > 1e-6) _zc.addScaledVector(_zl.normalize(), 0.55);
+  tag([_zc.x, _zc.y - 0.2, _zc.z], 'SLIPPED!', '#7fd6ff', true); cheer(0.12, 0.8);
+  stats.slips = (stats.slips || 0) + 1;
+  if (vsBot && bot) { bot.stun = Math.max(bot.stun, 0.6); bot.next = Math.max(bot.next, 0.9); }   // he is off balance: my chance to counter
+}
+// full-body tracking, on headsets that offer it: hips, knees, ankles and elbows in world space (7 joints x 3 numbers)
+const BODY_J = ['hips', 'left-lower-leg', 'right-lower-leg', 'left-foot-ankle', 'right-foot-ankle', 'left-arm-lower', 'right-arm-lower'];
+const bodyEx = { on: false, a: new Array(21).fill(0), fails: 0, fake: null, seen: false };
+function exOk(a, hd) {                           // a body that makes sense: every joint a real number and within reach of the head, hips below it
+  if (!Array.isArray(a) || a.length !== 21) return false;
+  for (let i = 0; i < 21; i += 3) {
+    const dx = a[i] - hd.x, dy = a[i + 1] - hd.y, dz = a[i + 2] - hd.z;
+    if (!Number.isFinite(dx + dy + dz) || dx * dx + dz * dz > 1.44 || dy > 0.6 || dy < -2.2) return false;
+  }
+  return a[1] < hd.y - 0.15;
+}
+function readBody(vr) {
+  bodyEx.on = false;
+  if (bodyEx.fake) { for (let i = 0; i < 21; i++) bodyEx.a[i] = bodyEx.fake[i]; camera.getWorldPosition(_zc); bodyEx.on = exOk(bodyEx.a, _zc); return; }
+  if (!vr || !bodyWant || bodyEx.fails > 5) return;
+  try {
+    const fr = renderer.xr.getFrame(), rs = renderer.xr.getReferenceSpace(), b = fr && fr.body;
+    if (!b || !rs) return;
+    for (let i = 0; i < BODY_J.length; i++) {
+      const sp = b.get(BODY_J[i]), ps = sp && fr.getPose(sp, rs);
+      if (!ps) return;                           // the headset has lost sight of the body for now
+      const t = ps.transform.position;
+      _zl.set(t.x, t.y, t.z).applyMatrix4(rig.matrixWorld);
+      bodyEx.a[i * 3] = _zl.x; bodyEx.a[i * 3 + 1] = _zl.y; bodyEx.a[i * 3 + 2] = _zl.z;
+    }
+    camera.getWorldPosition(_zc); bodyEx.on = exOk(bodyEx.a, _zc); bodyEx.seen = true;
+  } catch (e) { bodyEx.fails++; }
+}
 const _mp = new THREE.Vector3(), _mq = new THREE.Quaternion(), _meul = new THREE.Euler(), _mk = [0, 0, 0, 1];
 const myHands = [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }));
 const r3 = n => Math.round(n * 1000) / 1000;
@@ -1874,6 +2184,9 @@ renderer.setAnimationLoop(() => {
       const gp = c.userData.gp;
       if (!gp || !gp.axes || gp.axes.length < 4) continue;
       if (c.userData.hand === 'right') tx = gp.axes[2]; else { mx += gp.axes[2]; mz += gp.axes[3]; }
+      const mb = !!(gp.buttons && gp.buttons[5] && gp.buttons[5].pressed);      // B or Y: microphone on and off
+      if (mb && !c.userData.mb) toggleMic();
+      c.userData.mb = mb;
     }
     if (Math.abs(mx) < 0.15) mx = 0;
     if (Math.abs(mz) < 0.15) mz = 0;
@@ -1881,6 +2194,11 @@ renderer.setAnimationLoop(() => {
     else if (turnArmed && Math.abs(tx) > 0.65 && !gnd.on) { turnArmed = false; snapTurn(tx > 0 ? -Math.PI / 6 : Math.PI / 6); }
   } else {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    {                                             // Shift ducks, Q and E lean: the desktop stand-ins for really moving your head
+      const k = Math.min(1, dt * 12), ln = gnd.on ? 0 : (keys.KeyE ? 0.3 : 0) - (keys.KeyQ ? 0.3 : 0);
+      camera.position.x += (ln * Math.cos(yaw) - camera.position.x) * k; camera.position.z += (-ln * Math.sin(yaw) - camera.position.z) * k;
+      if (!gnd.on) camera.position.y += ((keys.ShiftLeft ? 1.2 : 1.6) - camera.position.y) * k;
+    }
     mx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
     mz = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
     let tx = 0, ty = -0.12, tz = -0.95;         // where a punch ends up, in front of my face
@@ -1906,11 +2224,19 @@ renderer.setAnimationLoop(() => {
     camera.getWorldDirection(_fwd); _fwd.y = 0;
     if (_fwd.lengthSq() > 1e-6) {
       _fwd.normalize(); _right.crossVectors(_fwd, UP);
-      rig.position.addScaledVector(_fwd, -mz * 1.5 * dt).addScaledVector(_right, mx * 1.5 * dt);
+      let sp = 1.5 * (1 - 0.55 * myD.legs / 100) * (now < rockedUntil ? 0.5 : 1);   // hurt legs and a rocked head slow my feet
+      _v.copy(_fwd).multiplyScalar(-mz).addScaledVector(_right, mx);                // the way the stick is pushing me
+      if (remote.seen && !remote.fall) {                                            // in punching range the stick is no way out of a punch: feet are slow there, slower still going backwards
+        camera.getWorldPosition(_p);
+        const ox = remote.head.position.x - _p.x, oz = remote.head.position.z - _p.z, od = Math.hypot(ox, oz);
+        if (od < 1.4 && od > 0.01) sp *= (_v.x * ox + _v.z * oz) / od < -0.5 ? 0.45 : 0.7;
+      }
+      rig.position.addScaledVector(_v, sp * dt);
       clampCage(rig.position, CAGE_AP - 0.45);
     }
   }
   rig.updateMatrixWorld(true);
+  readBody(vr);
 
   // --- remote avatar ---
   if (bot && connected) { if (gnd.on) remoteHp = bot.hp; else updateBot(sdt, vr); }
@@ -1947,8 +2273,16 @@ renderer.setAnimationLoop(() => {
           boxer.B.Head.getWorldPosition(hd); hd.add(_v.set(0, 0.09, 0.03).applyQuaternion(gQ[3]));   // the middle of his skull, for my punches
         } else poseGround(boxer, orole, Math.min(gnd.t, G_REF), true, hd, remote.head.quaternion, remote.hands, sdt);
         (boxer.spineBones[boxer.spineBones.length - 1] || boxer.B.Hips).getWorldPosition(remote.body.position);
-      } else poseFighter(boxer, hd, remote.head.quaternion, ryaw, remote.hands, remote.target.k, remote.fall, sdt);
-      for (let i = 0; i < faceMarks.length; i++) faceMarks[i].visible = remoteHp < FACE_AT[i];
+      } else {
+        boxer.ex = !bot && exOk(remote.target.x, hd) ? remote.target.x : null;   // their tracked hips, knees, feet and elbows, if their headset sends them
+        boxer.rock = oppRocked && !remote.fall;
+        poseFighter(boxer, hd, remote.head.quaternion, ryaw, remote.hands, remote.target.k, remote.fall, sdt);
+      }
+      remote.mouth = (remote.mouth || 0) + ((remote.mouthT || 0) - (remote.mouth || 0)) * Math.min(1, dt * 22);
+      setMouth(boxer, dbgMouth >= 0 ? dbgMouth : remote.fall ? 0.45 : remote.mouth);
+      for (let i = 0; i < faceMarks.length; i++) faceMarks[i].visible = remoteHp < FACE_AT[i] || oppD.head > HEAD_AT[i];
+      for (let i = 0; i < bodyMarks.length; i++) bodyMarks[i].visible = oppD.body > BODY_AT[i];
+      for (let i = 0; i < legMarks.length; i++) legMarks[i].visible = oppD.legs > LEG_AT[i];
     } else for (let s = 0; s < 2; s++) {
       const sign = s ? 1 : -1;
       _sh.set(hd.x, hd.y - 0.23, hd.z).addScaledVector(_side, sign * 0.2);
@@ -1970,14 +2304,21 @@ renderer.setAnimationLoop(() => {
         o.getWorldPosition(myHands[i].position); o.getWorldQuaternion(myHands[i].quaternion);
       }
       if (kick.t >= 0) { _mk[0] = kick.pos.x; _mk[1] = kick.pos.y; _mk[2] = kick.pos.z; _mk[3] = kick.side; }
+      me.ex = bodyEx.on ? bodyEx.a : null;
       if (gnd.on && GROUND) poseGround(me, gnd.role, Math.min(gnd.t, G_REF), true, _mp, _mq, myHands, dt);
       else poseFighter(me, _mp, _mq, _meul.setFromQuaternion(_mq, 'YXZ').y, myHands, kick.t >= 0 ? _mk : null, 0, dt);
     }
   }
-  remote.bar.setHp(remoteHp); remote.bar.setLabel((CHARS[boxer.char] || CHARS[0]).name + (bot ? ' (BOT)' : ''));
-  myBar.setHp(hp); myBar.setLabel(CHARS[myChar].name);
+  if (bot) { oppD.head = bot.d.head; oppD.body = bot.d.body; oppD.legs = bot.d.legs; oppRocked = now < bot.rock && bot.hp > 0; }
+  remote.bar.setHp(remoteHp); remote.bar.setLabel((CHARS[boxer.char] || CHARS[0]).name + (bot ? ' (BOT)' : '') + (oppRocked && remoteHp > 0 ? '  ROCKED' : ''));
+  myBar.setHp(hp); myBar.setLabel(CHARS[myChar].name + (voice.muted ? '  MIC OFF' : ''));
   myBar.visible = connected;
   for (const b of bars) b.tick(dt);
+  voiceLevel(dt);
+  myDoll.visible = connected; myDoll.set(myD); remote.doll.set(oppD);
+  if (oppRocked && !remote.wasRocked && remote.seen && connected && remoteHp > 0) { const h = remote.head.position; tag([h.x, h.y + 0.2, h.z], 'ROCKED!', '#ff5a4a', true); cheer(0.25, 1.5); ooh(0.4); }
+  remote.wasRocked = oppRocked;
+  updateTags(dt);
 
   // --- fight flow: walk-in, rounds, rests, finish ---
   let ko = connected && (hp <= 0 || remoteHp <= 0);
@@ -2006,6 +2347,8 @@ renderer.setAnimationLoop(() => {
         } else if (resting) {                     // end of round: bell, both corners recover a little
           const r = stats.rounds[Math.min(ROUNDS - 1, rnd)];
           bell(2); say('End of round ' + (rnd + 1)); cheer(0.1, 2); hp = Math.min(100, hp + 15); if (bot) bot.hp = Math.min(100, bot.hp + 15);
+          for (const k in myD) { myD[k] = Math.max(0, myD[k] - 25); if (bot) bot.d[k] = Math.max(0, bot.d[k] - 25); }   // a minute on the stool: every area recovers a little
+          legWarned = myD.legs >= 60;
           card('END OF ROUND ' + (rnd + 1), 'DAMAGE   ' + r.dealt + ' – ' + r.taken, null, 5);
         } else { bell(1); say('Fight!'); card('FIGHT!', '', null, 1.1); cheer(0.12, 1.5); refCall('fight'); }
         lastPhase = phase;
@@ -2036,7 +2379,7 @@ renderer.setAnimationLoop(() => {
     const at = [r3(_p.x), r3(_p.y), r3(_p.z)];
 
     // BLOCK: my glove ran into one of their gloves first -> punch is dead, no damage
-    if (_p.distanceTo(remote.hands[0].position) < GLOVE_R * 2 + 0.03 || _p.distanceTo(remote.hands[1].position) < GLOVE_R * 2 + 0.03) {
+    if (guardDist(_p, remote.hands[0].position, remote.hands[0].quaternion, !!bot) < GLOVE_R * 2 + 0.03 || guardDist(_p, remote.hands[1].position, remote.hands[1].quaternion, !!bot) < GLOVE_R * 2 + 0.03) {
       st.lastHit = now;
       send({ t: 'block', p: at }); stamina = Math.max(0, stamina - 4); staminaAt = now; curRound().stuffed++;
       spark(at, 0xffffff); thud(0.5, 2500); buzz(i, 0.3, 50);
@@ -2049,19 +2392,24 @@ renderer.setAnimationLoop(() => {
       spark(at, 0xffffff); thud(0.5, 2500); buzz(i, 0.3, 50);
       continue;
     }
-    let base = 0;
+    let zone = '';
     const hd = remote.head.position, b = remote.body.position;
-    if (_p.distanceTo(hd) < HEAD_R + GLOVE_R) { base = 20; _v.subVectors(hd, _prev); }
-    else if (gnd.on ? _p.distanceTo(b) < 0.27 : (Math.hypot(_p.x - b.x, _p.z - b.z) < BODY_R + GLOVE_R && Math.abs(_p.y - b.y) < BODY_H / 2 + GLOVE_R)) { base = 10; _v.subVectors(b, _prev); if (!gnd.on) _v.y = 0; }
-    if (base && _vel.dot(_v) > 0) {               // glove must be travelling INTO the target, not pulling back
+    if (_p.distanceTo(hd) < HEAD_R + GLOVE_R) { zone = gnd.on ? 'face' : headZone(_p, hd, remote.head.quaternion); _v.subVectors(hd, _prev); }
+    else if (gnd.on ? _p.distanceTo(b) < 0.27 : (Math.hypot(_p.x - b.x, _p.z - b.z) < BODY_R + GLOVE_R && _p.y - b.y < BODY_H / 2 + 0.01 && b.y - _p.y < BODY_H / 2 + GLOVE_R)) { zone = gnd.on ? 'body' : bodyZone(_p, b, remote.body.rotation.y); _v.subVectors(b, _prev); if (!gnd.on) _v.y = 0; }
+    const into = zone && _v.lengthSq() > 1e-8 ? _vel.dot(_v) / _v.length() / dt : 0;   // how fast the glove is closing on the target: a glancing swipe or a hand pulling back counts for nothing
+    if (into > 1.2) {
+      const head = AREA[zone] === 'head';
+      let power = Math.min(1.7, Math.max(0.5, into / 4));                      // a real, fast punch does three times the damage of a tap
+      if (zone === 'chin' && _vel.y > 0.5 * _vel.length()) power *= 1.15;       // an uppercut under the chin
       const gm = gnd.on ? (gnd.role === 'top' ? 0.45 : 0.3) : 1;               // short punches from the top, weak ones off your back
-      const damage = Math.max(1, Math.round(base * Math.min(1.5, Math.max(0.6, speed / 4)) * (0.55 + 0.45 * stamina / 100) * gm));   // harder punch = more damage; tired arms hit softer
+      const damage = Math.max(1, Math.min(30, Math.round((head ? 14 : 9) * ZMULT[zone] * power * (0.55 + 0.45 * stamina / 100) * (now < rockedUntil ? 0.5 : 1) * gm)));   // where it lands, how fast, how fresh my arms are
       stamina = Math.max(0, stamina - 7); staminaAt = now; cheer(damage / 120, 0.5);
       st.lastHit = now;
-      { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head: base === 20 }; }
-      if (base === 20 && (damage >= 14 || remoteHp < 55)) bleed(at, damage, true);
-      send({ t: 'hit', damage, head: base === 20, p: at }); flinch(_vel, base === 20, damage);
-      spark(at, 0xffdd33); spray(at, _vel, base === 20 ? 10 : 4); thud(0.4 + damage / 40, base === 20 ? 500 : 300); if (damage >= 20) ooh(0.4);
+      { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head }; }
+      if (head && (damage >= 14 || remoteHp < 55)) bleed(at, damage, true);
+      send({ t: 'hit', damage, head, z: zone, p: at }); flinch(_vel, head, damage);
+      tag(at, ZNAME[zone] + '  ' + damage, damage >= 18 ? '#ff5a4a' : damage >= 11 ? '#ffd24a' : '#ffffff', damage >= 18);
+      spark(at, 0xffdd33); spray(at, _vel, head ? 10 : 4); thud(0.4 + damage / 40, head ? 500 : 300); if (damage >= 20) ooh(0.4);
       buzz(i, Math.min(1, 0.4 + damage / 30), 80 + damage * 3);
     }
   }
@@ -2077,21 +2425,22 @@ renderer.setAnimationLoop(() => {
       kickLeg.visible = kickFoot.visible = !me.ready;        // with a body, my real leg does the kicking
       if (!kick.hit && u > 0.35 && u < 0.6 && connected && remote.seen && !ko && !resting) {
         const f = kick.pos, at = [r3(f.x), r3(f.y), r3(f.z)], hd = remote.head.position, b = remote.body.position;
-        if (f.distanceTo(remote.hands[0].position) < 0.24 || f.distanceTo(remote.hands[1].position) < 0.24) {
+        if (guardDist(f, remote.hands[0].position, remote.hands[0].quaternion, !!bot) < 0.24 || guardDist(f, remote.hands[1].position, remote.hands[1].quaternion, !!bot) < 0.24) {
           kick.hit = true;                         // they caught it on a glove
           send({ t: 'block', p: at }); spark(at, 0xffffff); thud(0.6, 2000); curRound().stuffed++;
         } else {
-          let damage = 0, head = false;
+          let damage = 0, head = false, zone = 'body';
           const hr = Math.hypot(f.x - b.x, f.z - b.z);
-          if (f.distanceTo(hd) < HEAD_R + 0.11) { damage = 30; head = true; }                              // head kick
-          else if (hr < BODY_R + 0.11 && Math.abs(f.y - b.y) < BODY_H / 2 + 0.1) damage = kick.knee ? 24 : 18;   // body kick, or a knee in close
-          else if (hr < 0.26 && f.y < b.y - BODY_H / 2) damage = 10;                                       // leg kick
+          if (f.distanceTo(hd) < HEAD_R + 0.11) { damage = 30; head = true; zone = headZone(f, hd, remote.head.quaternion); }   // head kick
+          else if (hr < BODY_R + 0.11 && Math.abs(f.y - b.y) < BODY_H / 2 + 0.1) { zone = bodyZone(f, b, remote.body.rotation.y); damage = (kick.knee ? 24 : 18) * (zone === 'liver' ? 1.25 : 1); }   // body kick, or a knee in close
+          else if (hr < 0.26 && f.y < b.y - BODY_H / 2) { damage = 10; zone = 'leg'; }                     // leg kick: little damage, but it adds up in their legs
           if (damage) {
-            damage = Math.round(damage * kick.power); cheer(damage / 100, 0.6);
+            damage = Math.max(1, Math.min(30, Math.round(damage * kick.power * (now < rockedUntil ? 0.5 : 1)))); cheer(damage / 100, 0.6);
+            tag(at, ZNAME[zone] + '  ' + damage, damage >= 18 ? '#ff5a4a' : damage >= 11 ? '#ffd24a' : '#ffffff', damage >= 18);
             kick.hit = true;
             { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head }; }
             if (head && (damage >= 14 || remoteHp < 55)) bleed(at, damage, true);
-            send({ t: 'hit', damage, head, p: at }); flinch(_kv.subVectors(kick.target, kick.start), head, damage);
+            send({ t: 'hit', damage, head, z: zone, p: at }); flinch(_kv.subVectors(kick.target, kick.start), head, damage);
             spark(at, 0xffdd33); spray(at, _kv, head ? 12 : 5); thud(1, head ? 500 : 250); buzz(0, 0.7, 120); buzz(1, 0.7, 120); if (damage >= 20) ooh(0.45);
           }
         }
@@ -2113,11 +2462,15 @@ renderer.setAnimationLoop(() => {
     lastSend = now;
     const li = ctrls[1].userData.hand === 'left' ? 1 : 0;       // send hands by real handedness so arms attach correctly
     const kp = kick.t >= 0 ? [r3(kick.pos.x), r3(kick.pos.y), r3(kick.pos.z), kick.side] : undefined;
-    send({ t: 's', c: myChar, el: Math.round(now - fightStart), k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp });
+    const msg = { t: 's', c: myChar, el: Math.round(now - fightStart), k: kp, h: pose(camera), l: pose(vr ? ctrls[li].userData.glove : desk[0]), r: pose(vr ? ctrls[1 - li].userData.glove : desk[1]), hp,
+      m: Math.round(voice.level * 20) / 20, d: [Math.round(myD.head), Math.round(myD.body), Math.round(myD.legs)], rk: now < rockedUntil ? 1 : 0 };   // mouth, damage per area, rocked
+    if (bodyEx.on) msg.x = bodyEx.a.map(r3);                    // tracked hips, knees, feet and elbows
+    send(msg);
   }
 
   // --- stamina, vignette, crowd ---
-  if (resting) stamina = 100; else if (now - staminaAt > 700) stamina = Math.min(100, stamina + 18 * dt);
+  if (resting) stamina = maxStam(); else if (now - staminaAt > 700) stamina = Math.min(maxStam(), stamina + 18 * (1 - 0.5 * myD.body / 100) * dt);   // body shots shrink the tank and slow the refill
+  if (stamina > maxStam()) stamina = maxStam();
   stamBar.setHp(stamina); stamBar.visible = connected;
   vig = Math.max(0, vig - dt * 1.1);
   const vOp = Math.max(vig, connected && hp > 0 && hp < 30 && !koAt ? 0.3 + 0.18 * Math.sin(now / 160) : 0);
@@ -2133,9 +2486,10 @@ renderer.setAnimationLoop(() => {
   }
   let bo = koAt && hp <= 0 ? Math.min(0.8, (now - koAt) / 1500) : 0;   // knocked out: the lights go down
   if (now - gnd.blinkAt < 350) bo = Math.max(bo, 1 - (now - gnd.blinkAt) / 350);   // a blink as I am stood back up
-  const tn = vr && gnd.on && !gnd.fixed && gnd.t < G_REF ? 0.9 : 0;       // narrow the view while the takedown carries my head
+  const rkd = now < rockedUntil && !koAt && hp > 0 ? 0.55 + 0.2 * Math.sin(now / 130) : 0;   // rocked: the edges of my view close in and pulse
+  const tn = Math.max(rkd, vr && gnd.on && !gnd.fixed && gnd.t < G_REF ? 0.9 : 0);       // and it narrows while the takedown carries my head
   if (body.wantStand && (!vr || camera.position.y > body.standY * 0.93 || !hintMesh.visible)) { body.wantStand = false; if (hintText === 'STAND UP') hint(''); }
-  if (hintMesh.visible) { const hs = 1 + 0.04 * Math.sin(now / 140); hintMesh.scale.set(hs, hs, 1); if (hintUntil && now > hintUntil) hint(''); }
+  if (hintMesh.visible) { const hs = hintK * (1 + 0.04 * Math.sin(now / 140)); hintMesh.scale.set(hs, hs, 1); if (hintUntil && now > hintUntil) hint(''); }
   tunnel.material.opacity += (tn - tunnel.material.opacity) * Math.min(1, dt * 8); tunnel.visible = tunnel.material.opacity > 0.02;
   escBar.visible = gnd.on && gnd.role === 'bot' && gnd.t >= G_REF && !koAt; if (escBar.visible) escBar.setHp(gnd.esc * 100);
   blackout.visible = bo > 0.01; blackout.material.opacity = bo;
