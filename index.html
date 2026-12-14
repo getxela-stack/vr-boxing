@@ -62,6 +62,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
 const HEAD_R = 0.12, GLOVE_R = 0.09, BODY_R = 0.17, BODY_H = 0.6, BODY_DROP = 0.47;
@@ -120,6 +121,27 @@ function thud(vol, cutoff) {                    // short filtered noise burst: l
     o.connect(og); og.connect(actx.destination); o.start(t); o.stop(t + 0.17);
   }
 }
+function burst(secs, freqs, q, vol) {              // shaped noise through band filters: gasps and breaths
+  if (!actx) return;
+  const n = Math.floor(actx.sampleRate * secs), buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(Math.sin(Math.PI * i / n), 0.7);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const g = actx.createGain(); g.gain.value = vol; g.connect(actx.destination);
+  for (const fr of freqs) { const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fr; f.Q.value = q; src.connect(f); f.connect(g); }
+  src.start();
+}
+const ooh = vol => burst(0.8, [430, 950], 3, vol);            // the crowd reacts to a big shot
+const breath = () => burst(0.42, [1300], 0.8, 0.07);          // out of breath
+function heartbeat() {
+  if (!actx) return;
+  for (const off of [0, 0.17]) {
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + off;
+    o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.1);
+    g.gain.setValueAtTime(off ? 0.35 : 0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.14);
+  }
+}
+let beatAt = 0, breathAt = 0;
 function bell(times) {
   if (!actx) return;
   for (let k = 0; k < times; k++) for (const fr of [880, 1320, 2640]) {
@@ -138,15 +160,21 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;   // filmic contrast instead of flat colour
 try { renderer.xr.setFoveation(1); } catch (e) {}
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;   // real shadows from the key light
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05060a);
 scene.fog = new THREE.FogExp2(0x05060a, 0.03);                               // arena haze
 try { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; } catch (e) {}   // soft reflections on skin and leather
-scene.add(new THREE.HemisphereLight(0xbfd0ff, 0x221a14, 0.35));
-const sun = new THREE.DirectionalLight(0xfff0dd, 1.0); sun.position.set(1.5, 6, 2); scene.add(sun);
-const rim = new THREE.DirectionalLight(0x6f8cff, 0.6); rim.position.set(-3, 3, -4); scene.add(rim);                           // cool rim light from behind
+scene.add(new THREE.HemisphereLight(0xbfd0ff, 0x221a14, 0.4));
+const sun = new THREE.DirectionalLight(0xfff0dd, 0.35); sun.position.set(-1.5, 4, 3); scene.add(sun);                         // soft fill
+const rim = new THREE.DirectionalLight(0x6f8cff, 0.7); rim.position.set(-3, 3, -4); scene.add(rim);                           // cool rim light from behind
+// key light over the cage: a pool of light on the canvas, and the one light that casts shadows
+const key = new THREE.SpotLight(0xfff1dc, 150, 0, 0.62, 0.6, 2);
+key.position.set(0.9, 5.4, 0.7); scene.add(key, key.target);
+key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.camera.near = 2; key.shadow.camera.far = 9;
+key.shadow.bias = -0.0008; key.shadow.normalBias = 0.03;
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 100);
 camera.position.set(0, 1.6, 0);
@@ -157,10 +185,10 @@ scene.add(rig);
 // floor + octagon cage
 const CAGE_R = 3.0, CAGE_AP = CAGE_R * Math.cos(Math.PI / 8);      // corner radius and distance to the middle of a side
 const arena = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x101014 }));
-arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; scene.add(arena);
+arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; arena.receiveShadow = true; scene.add(arena);
 {
-  const c = document.createElement('canvas'); c.width = c.height = 1024;
-  const g = c.getContext('2d');
+  const c = document.createElement('canvas'); c.width = c.height = 2048;
+  const g = c.getContext('2d'); g.scale(2, 2);
   const grd = g.createRadialGradient(512, 512, 60, 512, 512, 520);          // pool of light in the middle of the canvas
   grd.addColorStop(0, '#565a64'); grd.addColorStop(0.6, '#34373e'); grd.addColorStop(1, '#1f2126');
   g.fillStyle = grd; g.fillRect(0, 0, 1024, 1024);
@@ -180,11 +208,11 @@ arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; scene.add(arena);
   g.beginPath(); g.arc(512, 512, 110, 0, 6.3); g.lineWidth = 6; g.strokeStyle = '#ffffff'; g.stroke();
   g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('VR MMA', 512, 534);
   const mat = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R, 8), new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), roughness: 0.95 }));
-  mat.material.map.colorSpace = THREE.SRGBColorSpace;
-  mat.rotation.x = -Math.PI / 2; scene.add(mat);
+  mat.material.map.colorSpace = THREE.SRGBColorSpace; mat.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  mat.rotation.x = -Math.PI / 2; mat.receiveShadow = true; scene.add(mat);
 
   const f = document.createElement('canvas'); f.width = f.height = 64;        // chain-link pattern
-  const fg = f.getContext('2d'); fg.strokeStyle = '#aab0b8'; fg.lineWidth = 5;
+  const fg = f.getContext('2d'); fg.strokeStyle = '#6a6f78'; fg.lineWidth = 4;
   fg.beginPath(); fg.moveTo(0, 0); fg.lineTo(64, 64); fg.moveTo(64, 0); fg.lineTo(0, 64); fg.stroke();
   const link = new THREE.CanvasTexture(f); link.wrapS = link.wrapT = THREE.RepeatWrapping; link.repeat.set(22, 17);
   const fenceMat = new THREE.MeshBasicMaterial({ map: link, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide });
@@ -202,83 +230,179 @@ arena.rotation.x = -Math.PI / 2; arena.position.y = -0.01; scene.add(arena);
     }
   }
 }
-const spot = new THREE.PointLight(0xfff2dd, 55, 0); spot.position.set(0, 4.2, 0); scene.add(spot);
 
-// arena around the cage: sloped stands, a crowd, a lighting rig, big screens, camera flashes
-const seats = [];
+// arena around the cage: tiered stands, a crowd, a lighting rig, LED boards, big screens, camera flashes
+const seats = [], crowdMeshes = [], beams = [], ledTexs = [];
+const glowCv = document.createElement('canvas'); glowCv.width = glowCv.height = 64;
 {
-  const slope = 0.32, r0 = 5.2, r1 = 13.5, bowlH = (r1 - r0) * slope;
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, bowlH, 48, 1, true), new THREE.MeshLambertMaterial({ color: 0x14151b, side: THREE.DoubleSide }));
-  bowl.position.y = bowlH / 2 - 0.02; scene.add(bowl);
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(r1, r1, 9, 48, 1, true), new THREE.MeshLambertMaterial({ color: 0x0b0c11, side: THREE.BackSide }));
-  wall.position.y = bowlH + 4.4; scene.add(wall);
-  for (let row = 0; row < 6; row++) {
-    const r = 6.1 + row * 1.2, n = Math.floor(2 * Math.PI * r / 0.62);
+  const g = glowCv.getContext('2d'), grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.25, 'rgba(255,255,255,0.55)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+}
+const glowTex = new THREE.CanvasTexture(glowCv);
+const scoreCv = document.createElement('canvas'); scoreCv.width = 512; scoreCv.height = 256;
+const scoreCtx = scoreCv.getContext('2d'), scoreTex = new THREE.CanvasTexture(scoreCv); scoreTex.colorSpace = THREE.SRGBColorSpace;
+{
+  const R0 = 5.4, TIER = 1.15, RISE = 0.42, ROWS = 7, R1 = R0 + ROWS * TIER, TOP = 0.5 + ROWS * RISE;
+  // stepped concrete tiers, a back wall and a roof
+  const prof = [new THREE.Vector2(R0, 0), new THREE.Vector2(R0, 0.5)];
+  for (let i = 0; i < ROWS; i++) { prof.push(new THREE.Vector2(R0 + (i + 1) * TIER, 0.5 + i * RISE)); prof.push(new THREE.Vector2(R0 + (i + 1) * TIER, 0.5 + (i + 1) * RISE)); }
+  scene.add(new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshLambertMaterial({ color: 0x15161c, side: THREE.DoubleSide, flatShading: true })));
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(R1, R1, 9, 48, 1, true), new THREE.MeshBasicMaterial({ color: 0x07080b, side: THREE.BackSide }));
+  wall.position.y = TOP + 4.5; scene.add(wall);
+  const roof = new THREE.Mesh(new THREE.CircleGeometry(R1, 32), new THREE.MeshBasicMaterial({ color: 0x030304 }));
+  roof.rotation.x = Math.PI / 2; roof.position.y = TOP + 9; scene.add(roof);
+
+  // the crowd: one person per seat, dim and top-lit, with stairways between the blocks
+  for (let row = 0; row < ROWS; row++) {
+    const r = R0 + row * TIER + 0.6, n = Math.floor(2 * Math.PI * r / 0.6);
     for (let k = 0; k < n; k++) {
-      if (Math.random() < 0.07) continue;                                     // a few empty seats
-      const a = (k + (row % 2) * 0.5 + (Math.random() - 0.5) * 0.25) / n * Math.PI * 2;
-      seats.push([r * Math.cos(a), (r - r0) * slope, r * Math.sin(a)]);
+      const a = (k + (row % 2) * 0.5) / n * Math.PI * 2, frac = (a / (Math.PI / 4)) % 1;
+      if (Math.abs(frac - 0.5) < 0.57 / r || Math.random() < 0.06) continue;
+      seats.push([r * Math.cos(a), 0.5 + row * RISE, r * Math.sin(a)]);
     }
   }
-  const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(0.44, 0.72, 0.3), new THREE.MeshLambertMaterial(), seats.length);
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.13, 7, 5), new THREE.MeshLambertMaterial(), seats.length);
+  for (let i = seats.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [seats[i], seats[j]] = [seats[j], seats[i]]; }   // shuffled, so thinning the crowd thins it evenly
+  const shade = (geo, fn) => {
+    const P = geo.attributes.position, N = geo.attributes.normal, c = new Float32Array(P.count * 3);
+    for (let i = 0; i < P.count; i++) c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = fn(P.getY(i), N.getY(i), N.getZ(i));
+    geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  };
+  const torsoGeo = new THREE.SphereGeometry(0.5, 6, 4); torsoGeo.scale(0.52, 0.74, 0.32);
+  shade(torsoGeo, (y, ny, nz) => 0.3 + 0.45 * Math.max(0, nz) + 0.25 * Math.max(0, ny));
+  const headGeo = new THREE.SphereGeometry(0.115, 6, 5);
+  shade(headGeo, (y, ny, nz) => (y > 0.04 || nz < -0.25) ? 0.13 : 0.45 + 0.4 * Math.max(0, nz) + 0.15 * Math.max(0, ny));   // hair on top and behind
+  const crowdMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const bodies = new THREE.InstancedMesh(torsoGeo, crowdMat, seats.length), heads = new THREE.InstancedMesh(headGeo, crowdMat, seats.length);
   const d = new THREE.Object3D(), col = new THREE.Color();
-  const cloth = [0x23262e, 0x3a1f1f, 0x1f2c44, 0x2e2e2e, 0x40382a, 0x1c3326, 0x4a4a52, 0x5a1a1a], skinTones = [0xe0ac7e, 0xc68642, 0x8d5524, 0xf1c9a5];
+  const cloth = [0x3b4252, 0x6b2a2a, 0x2b3f66, 0x4a4a4a, 0x6a5a3c, 0x2a5340, 0x77777f, 0x8a2222, 0x1d1d22, 0xa8a8b0], skinTones = [0xd9a57a, 0xb97d44, 0x7d4a22, 0xe6bf9c];
   seats.forEach((st, i) => {
-    const hgt = 0.9 + Math.random() * 0.2;
-    d.position.set(st[0], st[1] + 0.36, st[2]); d.lookAt(0, st[1] + 0.36, 0); d.scale.set(1, hgt, 1); d.updateMatrix();
-    bodies.setMatrixAt(i, d.matrix); bodies.setColorAt(i, col.setHex(cloth[(Math.random() * cloth.length) | 0]));
-    d.position.y = st[1] + 0.36 + 0.36 * hgt + 0.14; d.scale.set(1, 1, 1); d.updateMatrix();
-    heads.setMatrixAt(i, d.matrix); heads.setColorAt(i, col.setHex(skinTones[(Math.random() * skinTones.length) | 0]));
+    const hgt = 0.88 + Math.random() * 0.24, lean = (Math.random() - 0.5) * 0.25;
+    d.position.set(st[0], st[1] + 0.37 * hgt, st[2]); d.lookAt(0, st[1] + 0.37 * hgt, 0); d.rotateZ(lean); d.scale.set(1, hgt, 1); d.updateMatrix();
+    bodies.setMatrixAt(i, d.matrix); bodies.setColorAt(i, col.setHex(cloth[(Math.random() * cloth.length) | 0]).multiplyScalar(0.8));
+    d.position.y = st[1] + 0.74 * hgt + 0.09; d.scale.set(1, 1, 1); d.updateMatrix();
+    heads.setMatrixAt(i, d.matrix); heads.setColorAt(i, col.setHex(skinTones[(Math.random() * skinTones.length) | 0]).multiplyScalar(0.8));
   });
-  bodies.frustumCulled = heads.frustumCulled = false; scene.add(bodies, heads);
+  for (const m of [bodies, heads]) { m.frustumCulled = false; m.userData.full = seats.length; scene.add(m); crowdMeshes.push(m); }
 
+  // lighting rig over the cage: truss, lamp housings with glowing lenses
   const metal = new THREE.MeshStandardMaterial({ color: 0x0d0d10, metalness: 0.8, roughness: 0.4 });
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff4d6, fog: false, toneMapped: false });
-  const truss = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.07, 6, 8), metal); truss.rotation.x = Math.PI / 2; truss.position.y = 4.6; scene.add(truss);
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff6e0, fog: false, toneMapped: false });
+  const glowMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff0d0, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false });
+  for (const r of [3.4, 1.7]) { const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.06, 6, r > 2 ? 8 : 16), metal); t.rotation.x = Math.PI / 2; t.position.y = 5.05; scene.add(t); }
   for (let k = 0; k < 8; k++) {
-    const a = k * Math.PI / 4;
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.22, 10), lampMat);
-    lamp.position.set(3.3 * Math.cos(a), 4.45, 3.3 * Math.sin(a)); scene.add(lamp);
-    if (k < 4) { const beam = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.08, 0.08), metal); beam.position.y = 4.6; beam.rotation.y = a; scene.add(beam); }
+    const a = k * Math.PI / 4, x = 3.4 * Math.cos(a), z = 3.4 * Math.sin(a);
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.3, 10), metal); can.position.set(x, 4.86, z); scene.add(can);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.15, 12), lensMat); lens.rotation.x = Math.PI / 2; lens.position.set(x, 4.705, z); scene.add(lens);
+    const glow = new THREE.Sprite(glowMat); glow.scale.setScalar(1.2); glow.position.set(x, 4.68, z); scene.add(glow);
+    if (k < 4) { const beam = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 0.08), metal); beam.position.y = 5.05; beam.rotation.y = a; scene.add(beam); }
   }
-  const sc = document.createElement('canvas'); sc.width = 512; sc.height = 256;
-  const sg = sc.getContext('2d'), bgG = sg.createLinearGradient(0, 0, 0, 256);
-  bgG.addColorStop(0, '#2a0606'); bgG.addColorStop(1, '#070709'); sg.fillStyle = bgG; sg.fillRect(0, 0, 512, 256);
-  sg.textAlign = 'center'; sg.fillStyle = '#ffffff'; sg.font = 'italic 900 120px sans-serif'; sg.fillText('VR MMA', 256, 150);
-  sg.fillStyle = '#ff5a4a'; sg.font = 'bold 34px sans-serif'; sg.fillText('F I G H T   N I G H T', 256, 205);
-  const scTex = new THREE.CanvasTexture(sc); scTex.colorSpace = THREE.SRGBColorSpace;
-  const scMat = new THREE.MeshBasicMaterial({ map: scTex, fog: false, toneMapped: false });
+  // light show: coloured shafts sweeping the upper stands
+  const beamCv = document.createElement('canvas'); beamCv.width = 4; beamCv.height = 64;
+  const bx = beamCv.getContext('2d'), bgr = bx.createLinearGradient(0, 0, 0, 64);
+  bgr.addColorStop(0, '#000000'); bgr.addColorStop(1, '#ffffff'); bx.fillStyle = bgr; bx.fillRect(0, 0, 4, 64);
+  const beamTex = new THREE.CanvasTexture(beamCv);
+  const beamGeo = new THREE.CylinderGeometry(1.0, 0.07, 12, 14, 1, true); beamGeo.translate(0, 6, 0);
+  for (let k = 0; k < 6; k++) {
+    const b = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ map: beamTex, color: [0x4f7dff, 0xff4433, 0xfff0d0][k % 3], transparent: true, opacity: 0.11, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
+    b.userData.a = k * Math.PI / 3 + 0.3; b.userData.ph = k * 1.7;
+    b.position.set(3.4 * Math.cos(b.userData.a), 4.95, 3.4 * Math.sin(b.userData.a)); b.frustumCulled = false;
+    scene.add(b); beams.push(b);
+  }
+  // scrolling LED boards: one on the front of the stands, one high on the wall
+  const lc = document.createElement('canvas'); lc.width = 1024; lc.height = 64;
+  const lg = lc.getContext('2d'); lg.fillStyle = '#0a0002'; lg.fillRect(0, 0, 1024, 64);
+  lg.font = 'italic 900 40px sans-serif'; lg.textBaseline = 'middle';
+  lg.fillStyle = '#ffffff'; lg.fillText('VR MMA', 24, 34); lg.fillStyle = '#ff3b2f'; lg.fillText('FIGHT NIGHT', 236, 34);
+  lg.fillStyle = '#ffffff'; lg.fillText('LIVE', 548, 34); lg.fillStyle = '#ffd24a'; lg.fillText('CAGE SERIES', 688, 34);
+  const mkLed = (r, y, h, n, tint) => {
+    const t = new THREE.CanvasTexture(lc); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.set(-n, 1);   // mirrored: it is read from inside the ring
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 64, 1, true), new THREE.MeshBasicMaterial({ map: t, color: tint, side: THREE.BackSide, fog: false, toneMapped: false }));
+    m.position.y = y; scene.add(m); ledTexs.push(t);
+  };
+  mkLed(R0 - 0.03, 0.27, 0.42, 6, 0xffffff);
+  mkLed(R1 - 0.05, TOP + 0.9, 0.9, 6, 0x9fb8ff);
+  // four big screens showing the live scoreboard
+  const scMat = new THREE.MeshBasicMaterial({ map: scoreTex, fog: false, toneMapped: false });
+  const frameMat = new THREE.MeshBasicMaterial({ color: 0x020203 });
   for (let k = 0; k < 4; k++) {
     const a = k * Math.PI / 2 + Math.PI / 4;
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(5, 2.5), scMat);
-    screen.position.set(12.6 * Math.cos(a), 5.6, 12.6 * Math.sin(a)); screen.lookAt(0, 3.5, 0); scene.add(screen);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.8), scMat);
+    screen.position.set(12.3 * Math.cos(a), TOP + 3.4, 12.3 * Math.sin(a)); screen.lookAt(0, 2.5, 0); scene.add(screen);
+    const frame = new THREE.Mesh(new THREE.PlaneGeometry(5.9, 3.1), frameMat);
+    frame.position.set(12.36 * Math.cos(a), TOP + 3.4, 12.36 * Math.sin(a)); frame.lookAt(0, 2.5, 0); scene.add(frame);
   }
 }
 const FLASHES = 18, flashPos = new Float32Array(FLASHES * 3).fill(-99);
 const flashGeo = new THREE.BufferGeometry(); flashGeo.setAttribute('position', new THREE.BufferAttribute(flashPos, 3));
-const flashPts = new THREE.Points(flashGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.4, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
+const flashPts = new THREE.Points(flashGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.75, map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false }));
 flashPts.frustumCulled = false; scene.add(flashPts);
-let flashAcc = 0, flashI = 0;
-function updateFlashes(dt) {                     // phone-camera flashes popping in the crowd
+let flashAcc = 0, flashI = 0, scoreKey = '', scoreAt = 0;
+const _bdir = new THREE.Vector3(), _yUp = new THREE.Vector3(0, 1, 0);
+function drawScore() {                           // the big screens: both fighters' health, the round and the clock
+  const g = scoreCtx;
+  const bgG = g.createLinearGradient(0, 0, 0, 256); bgG.addColorStop(0, '#16171d'); bgG.addColorStop(1, '#050507');
+  g.fillStyle = bgG; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = '#b01818'; g.fillRect(0, 0, 512, 38);
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#ffffff'; g.font = 'italic 900 27px sans-serif'; g.fillText('VR MMA  ·  FIGHT NIGHT', 256, 28);
+  g.font = '900 34px sans-serif';
+  g.textAlign = 'left'; g.fillStyle = '#6ea8ff'; g.fillText('YOU', 26, 84);
+  g.textAlign = 'right'; g.fillStyle = '#ff6a5e'; g.fillText(bot ? bot.L.name + ' BOT' : 'OPPONENT', 486, 84);
+  const bar = (x, v, colr, flip) => {
+    const f = Math.max(0, Math.min(100, v)) / 100;
+    g.fillStyle = '#2a0c0c'; g.fillRect(x, 98, 210, 20); g.fillStyle = colr; g.fillRect(flip ? x + 210 * (1 - f) : x, 98, 210 * f, 20);
+  };
+  bar(26, hp, '#3f7fe8', false); bar(276, remoteHp, '#e8463a', true);
+  const parts = boardText.split(/\s{2,}/);
+  g.textAlign = 'center'; g.fillStyle = '#ffffff'; g.font = '900 84px sans-serif'; g.fillText(parts[1] || '', 256, 204);
+  g.fillStyle = '#ffd24a'; g.font = 'bold 30px sans-serif'; g.fillText(koAt ? 'FIGHT OVER' : (parts[0] || ''), 256, 240);
+  scoreTex.needsUpdate = true;
+}
+function updateArena(dt, now) {
   flashAcc += dt;
-  if (flashAcc < 0.09 || !seats.length) return;
-  flashAcc = 0;
-  const i = flashI++ % FLASHES, st = seats[(Math.random() * seats.length) | 0];
-  flashPos[i * 3] = st[0]; flashPos[i * 3 + 1] = st[1] + 1.0; flashPos[i * 3 + 2] = st[2];
-  flashPos[((i + FLASHES - 3) % FLASHES) * 3 + 1] = -99;
-  flashGeo.attributes.position.needsUpdate = true;
+  if (flashAcc >= 0.09 && seats.length) {        // phone-camera flashes popping in the crowd
+    flashAcc = 0;
+    const i = flashI++ % FLASHES, st = seats[(Math.random() * seats.length) | 0];
+    flashPos[i * 3] = st[0]; flashPos[i * 3 + 1] = st[1] + 1.0; flashPos[i * 3 + 2] = st[2];
+    flashPos[((i + FLASHES - 3) % FLASHES) * 3 + 1] = -99;
+    flashGeo.attributes.position.needsUpdate = true;
+  }
+  ledTexs[0].offset.x += dt * 0.03; ledTexs[1].offset.x -= dt * 0.012;
+  for (const b of beams) {
+    if (!b.visible) continue;
+    const a = b.userData.a + Math.sin(now / 2300 + b.userData.ph) * 0.5;
+    _bdir.set(Math.cos(a), 0.3 + 0.18 * Math.sin(now / 3100 + b.userData.ph), Math.sin(a)).normalize();
+    b.quaternion.setFromUnitVectors(_yUp, _bdir);
+  }
+  if (now - scoreAt > 500) {
+    scoreAt = now;
+    const k = boardText + '|' + Math.round(hp) + '|' + Math.round(remoteHp) + '|' + (koAt ? 1 : 0);
+    if (k !== scoreKey) { scoreKey = k; drawScore(); }
+  }
+}
+// frame-rate guard: if the headset cannot hold its refresh rate, drop the most expensive things first
+let quality = 2, qAcc = 0, qN = 0, qHold = 0;
+function setQuality(q) {
+  quality = q;
+  key.castShadow = q >= 2;                       // 1: no real shadows (a soft blob instead)
+  for (const m of crowdMeshes) m.count = q >= 1 ? m.userData.full : Math.floor(m.userData.full / 2);   // 0: half the crowd, no light show
+  for (const b of beams) b.visible = q >= 1;
 }
 function clampCage(v, r) { const d = Math.hypot(v.x, v.z); if (d > r) { v.x *= r / d; v.z *= r / d; } }
 
-// health bar helper
-function makeBar(w) {
+// health bar helper: framed, always drawn on top, colour runs green -> red as it empties
+function makeBar(w, h, fixed) {
   const g = new THREE.Group();
-  const bg = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.05), new THREE.MeshBasicMaterial({ color: 0x440000, fog: false, toneMapped: false }));
-  const fg = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.05), new THREE.MeshBasicMaterial({ color: 0x33dd33, fog: false, toneMapped: false }));
-  fg.position.z = 0.002;
-  g.add(bg, fg);
-  g.setHp = v => { const f = Math.max(0, Math.min(100, v)) / 100; fg.scale.x = Math.max(f, 0.0001); fg.position.x = -(1 - f) * w / 2; };
+  const mk = (ww, hh, c, o, ro) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, hh), new THREE.MeshBasicMaterial({ color: c, fog: false, toneMapped: false, transparent: true, opacity: o, depthTest: false, depthWrite: false }));
+    m.renderOrder = ro; return m;
+  };
+  const fg = mk(w, h, fixed || 0x33dd33, 1, 996);
+  g.add(mk(w + 0.012, h + 0.012, 0x000000, 0.6, 994), mk(w, h, 0x2a0a0a, 0.9, 995), fg);
+  g.setHp = v => {
+    const f = Math.max(0, Math.min(100, v)) / 100; fg.scale.x = Math.max(f, 0.0001); fg.position.x = -(1 - f) * w / 2;
+    if (!fixed) fg.material.color.setHSL(0.33 * f, 0.85, 0.5);
+  };
   return g;
 }
 
@@ -291,6 +415,7 @@ function makeGlove(color) {                     // fist points along -Z, cuff at
   const thumb = new THREE.Mesh(new THREE.SphereGeometry(GLOVE_R * 0.45, 10, 8), m); thumb.position.set(0, GLOVE_R * 0.75, -0.01);
   const cuff = new THREE.Mesh(new THREE.CylinderGeometry(GLOVE_R * 0.62, GLOVE_R * 0.7, 0.07, 12), new THREE.MeshStandardMaterial({ color: 0xffffff }));
   cuff.rotation.x = Math.PI / 2; cuff.position.z = GLOVE_R + 0.02;
+  fist.castShadow = thumb.castShadow = true;
   g.add(fist, thumb, cuff);
   return g;
 }
@@ -316,9 +441,10 @@ const desk = [-1, 1].map(s => {
 });
 
 // my HP (HUD, low in view) + KO text, both attached to the camera
-const myBar = makeBar(0.3); myBar.position.set(0, -0.28, -0.8); camera.add(myBar);
-const stamBar = makeBar(0.3); stamBar.position.set(0, -0.315, -0.8); stamBar.scale.y = 0.4; camera.add(stamBar);   // stamina, under the health bar
-stamBar.children[0].material.color.set(0x332a00); stamBar.children[1].material.color.set(0xf2c21a);
+const myBar = makeBar(0.3, 0.02); myBar.position.set(0, -0.3, -0.8); camera.add(myBar);
+const stamBar = makeBar(0.3, 0.008, 0xf2c21a); stamBar.position.set(0, -0.325, -0.8); camera.add(stamBar);   // stamina, under the health bar
+const blackout = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
+blackout.position.set(0, 0, -0.33); blackout.renderOrder = 990; blackout.visible = false; camera.add(blackout);   // lights out when I am the one knocked out
 // red vignette at the edge of vision: pulses when I am hit and throbs when my health is low
 const vgCv = document.createElement('canvas'); vgCv.width = vgCv.height = 256;
 {
@@ -336,18 +462,69 @@ const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
 }
 const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shCv), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
 blob.rotation.x = -Math.PI / 2; blob.position.y = 0.003; blob.visible = false; scene.add(blob);
-const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
+const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 640;
 const ctx = cv.getContext('2d');
 const koTex = new THREE.CanvasTexture(cv);
-const koMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.8),
-  new THREE.MeshBasicMaterial({ map: koTex, transparent: true, depthTest: false }));
-koMesh.position.set(0, 0, -1.5); koMesh.renderOrder = 999; koMesh.visible = false; camera.add(koMesh);
-function showKO(big, sub) {
-  ctx.clearRect(0, 0, 1024, 512);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ff2222'; ctx.font = 'bold ' + (big.length > 3 ? 170 : 300) + 'px sans-serif'; ctx.fillText(big, 512, 300);
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 52px sans-serif'; ctx.fillText(sub, 512, 420);
-  koTex.needsUpdate = true; koMesh.visible = true;
+const koMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0),
+  new THREE.MeshBasicMaterial({ map: koTex, transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+koMesh.position.set(0, 0.02, -1.5); koMesh.renderOrder = 999; koMesh.visible = false; camera.add(koMesh);
+let cardUntil = 0, pendingCard = null, cardFor = -1, slowUntil = 0;
+function card(big, sub, rows, secs) {            // centre card: round calls (fade after `secs`), results with a stats table (stay up)
+  ctx.clearRect(0, 0, 1024, 640);
+  ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  let y = 215;                                   // round calls sit above the opponent, not over his face
+  if (rows) {
+    ctx.fillStyle = 'rgba(6,7,11,0.88)'; ctx.fillRect(112, 20, 800, 600);
+    ctx.fillStyle = '#b01818'; ctx.fillRect(112, 20, 800, 10);
+    y = 150;
+  }
+  ctx.font = 'italic 900 ' + (big.length > 9 ? 74 : big.length > 4 ? 120 : rows ? 150 : 230) + 'px sans-serif';
+  ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(big, 512, y);
+  ctx.fillStyle = rows ? '#ff3b2f' : '#ffffff'; ctx.fillText(big, 512, y);
+  if (sub) {
+    ctx.font = 'bold 44px sans-serif'; ctx.lineWidth = 8; ctx.strokeText(sub, 512, y + 72);
+    ctx.fillStyle = rows ? '#ffffff' : '#ffd24a'; ctx.fillText(sub, 512, y + 72);
+  }
+  if (rows) {
+    rows.forEach((r, i) => {
+      const yy = y + 150 + i * 48;
+      ctx.font = (i ? 'bold 34px' : 'bold 26px') + ' sans-serif';
+      ctx.fillStyle = '#9aa3b5'; ctx.textAlign = 'center'; ctx.fillText(r[0], 512, yy);
+      ctx.fillStyle = '#6ea8ff'; ctx.textAlign = 'right'; ctx.fillText(String(r[1]), 330, yy);
+      ctx.fillStyle = '#ff7a6e'; ctx.textAlign = 'left'; ctx.fillText(String(r[2]), 694, yy);
+    });
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffffff'; ctx.font = 'bold 28px sans-serif'; ctx.fillText('trigger / click for a rematch', 512, 594);
+  }
+  koTex.needsUpdate = true; koMesh.visible = true; koMesh.material.opacity = 1;
+  cardUntil = secs ? performance.now() + secs * 1000 : 0;
+}
+const fmt = sec => Math.floor(sec / 60) + ':' + String(Math.floor(sec % 60)).padStart(2, '0');
+
+// fight statistics and the judges
+const stats = { rounds: [] };
+let lastOut = { damage: 0, head: false }, lastIn = { damage: 0, head: false };
+function newStats() { stats.rounds = [0, 1, 2].map(() => ({ dealt: 0, taken: 0, landed: 0, absorbed: 0, blocked: 0, stuffed: 0 })); }
+newStats();
+function curRound() { return stats.rounds[Math.max(0, Math.min(2, Math.floor((performance.now() - fightStart) / 1000 / (ROUND_S + REST_S))))]; }
+const oppName = () => bot ? 'BOT' : 'OPPONENT';
+function statRows() {
+  const t = { dealt: 0, taken: 0, landed: 0, absorbed: 0, blocked: 0, stuffed: 0 };
+  for (const r of stats.rounds) for (const k in t) t[k] += r[k];
+  return [['', 'YOU', oppName()], ['STRIKES LANDED', t.landed, t.absorbed], ['DAMAGE DONE', t.dealt, t.taken], ['STRIKES BLOCKED', t.blocked, t.stuffed]];
+}
+function judge() {                               // three judges, 10-point must: each round goes to whoever did more damage in it
+  const cards = [[2, 35], [6, 30], [0.5, 40]].map(([th, wide]) => {
+    let a = 0, b = 0;
+    for (const r of stats.rounds) {
+      const d = r.dealt - r.taken;
+      if (d > th) { a += 10; b += d >= wide ? 8 : 9; } else if (d < -th) { b += 10; a += -d >= wide ? 8 : 9; } else { a += 10; b += 10; }
+    }
+    return [a, b];
+  });
+  const w = cards.filter(c => c[0] > c[1]).length, l = cards.filter(c => c[0] < c[1]).length;
+  const res = w >= 2 ? 1 : l >= 2 ? -1 : 0, top = Math.max(w, l);
+  const sub = res === 0 ? 'THE JUDGES CANNOT SPLIT THEM' : top === 3 ? 'UNANIMOUS DECISION' : w && l ? 'SPLIT DECISION' : 'MAJORITY DECISION';
+  return { res, big: res > 0 ? 'YOU WIN' : res < 0 ? 'YOU LOSE' : 'DRAW', sub, rows: [['', 'YOU', oppName()], ...cards.map((c, i) => ['JUDGE ' + (i + 1), c[0], c[1]])] };
 }
 
 // round clock, top of view
@@ -398,7 +575,7 @@ remote.legs = [-1, 1].map(s => {
 const armGeo = new THREE.CylinderGeometry(0.042, 0.042, 1, 8);
 remote.arms = [0, 1].map(() => [new THREE.Mesh(armGeo, skin), new THREE.Mesh(armGeo, skin)]);
 remote.hands = [makeGlove(0xff2222), makeGlove(0xff2222)];
-remote.bar = makeBar(0.4);
+remote.bar = makeBar(0.34, 0.02);
 remote.group.add(remote.head, remote.body, remote.hands[0], remote.hands[1], remote.bar);
 for (const a of remote.arms) remote.group.add(a[0], a[1]);
 
@@ -412,7 +589,34 @@ let sparkI = 0;
 function spark(arr, color) {
   if (!Array.isArray(arr) || arr.length < 3) return;
   const s = sparks[sparkI++ % sparks.length];
-  s.position.fromArray(arr); s.material.color.set(color); s.userData.t = 0; s.visible = true;
+  s.position.fromArray(arr); s.material.color.set(color === 0xffffff ? 0xffffff : 0xfff2d8); s.userData.t = 0; s.visible = true;
+}
+// sweat: a fine spray off every clean shot
+const SW = 40, swPos = new Float32Array(SW * 3).fill(-99), swVel = new Float32Array(SW * 3), swLife = new Float32Array(SW);
+const swGeo = new THREE.BufferGeometry(); swGeo.setAttribute('position', new THREE.BufferAttribute(swPos, 3));
+const swPts = new THREE.Points(swGeo, new THREE.PointsMaterial({ color: 0xe8f0f8, size: 0.03, map: glowTex, transparent: true, opacity: 0.75, depthWrite: false }));
+swPts.frustumCulled = false; scene.add(swPts);
+let swI = 0;
+function spray(arr, dir, n) {
+  if (!Array.isArray(arr) || arr.length < 3) return;
+  let dx = 0, dy = 0, dz = 0;
+  if (dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; dx = dir.x / l; dy = dir.y / l; dz = dir.z / l; }
+  for (let k = 0; k < n; k++) {
+    const i = swI++ % SW;
+    swPos[i * 3] = +arr[0]; swPos[i * 3 + 1] = +arr[1]; swPos[i * 3 + 2] = +arr[2];
+    swVel[i * 3] = dx * 2 + (Math.random() - 0.5) * 2.4; swVel[i * 3 + 1] = dy * 2 + 0.4 + Math.random() * 1.6; swVel[i * 3 + 2] = dz * 2 + (Math.random() - 0.5) * 2.4;
+    swLife[i] = 0.35 + Math.random() * 0.3;
+  }
+}
+function updateSweat(dt) {
+  for (let i = 0; i < SW; i++) {
+    if (swLife[i] <= 0) continue;
+    swLife[i] -= dt;
+    if (swLife[i] <= 0) { swPos[i * 3 + 1] = -99; continue; }
+    swVel[i * 3 + 1] -= 9.8 * dt;
+    swPos[i * 3] += swVel[i * 3] * dt; swPos[i * 3 + 1] += swVel[i * 3 + 1] * dt; swPos[i * 3 + 2] += swVel[i * 3 + 2] * dt;
+  }
+  swGeo.attributes.position.needsUpdate = true;
 }
 remote.group.visible = false;
 scene.add(remote.group);
@@ -460,14 +664,15 @@ const loader = new GLTFLoader();
 const GLOVE_LEN = 0.23;
 const GLOVE_ROT = new THREE.Euler(-Math.PI / 2, 0, 0);   // model stands fist-up; lay it fist-forward
 const BOXER_YAW = Math.PI;                             // extra turn so the model's front matches the player's front
-const boxer = { ready: false };
-window.__dbg = { scene, camera, rig, remote, boxer, gloves };
+const boxer = { ready: false }, me = { ready: false };   // the opponent's body, and my own (seen in first person)
+window.__dbg = { scene, camera, rig, remote, boxer, me, gloves, renderer, key };
 
 loader.load('models/boxing_glove.glb', g => {
   const inner = g.scene;
   const box = new THREE.Box3().setFromObject(inner), size = box.getSize(new THREE.Vector3());
   inner.position.sub(box.getCenter(new THREE.Vector3()));
   const fit = new THREE.Group(); fit.add(inner); fit.scale.setScalar(GLOVE_LEN / Math.max(size.x, size.y, size.z));
+  inner.traverse(o => { if (o.isMesh) o.castShadow = true; });
   const oriented = new THREE.Group(); oriented.add(fit); oriented.rotation.copy(GLOVE_ROT);
   const blue = oriented.clone();                 // my gloves are the blue corner: same model, hue-shifted texture
   blue.traverse(o => {
@@ -482,17 +687,36 @@ loader.load('models/boxing_glove.glb', g => {
   gloves.forEach((gl, i) => { gl.clear(); gl.add((i < 4 ? blue : oriented).clone()); });   // first four are mine (controllers + desktop)
 }, undefined, () => {});
 
-loader.load('models/animated_boxer.glb', g => {
-  const m = g.scene;
-  const junk = [];
-  m.traverse(o => { if (/^(Boxsack|Kette|Halterung|Plane)/.test(o.name)) junk.push(o); if (o.isSkinnedMesh) o.frustumCulled = false; });
-  for (const o of junk) o.removeFromParent();   // punching bag, chains and floor that ship with the model
+const skinMats = [], faceMarks = [];
+function onFighterReady() {                      // cuts and bruises that show up on his face as the damage adds up
+  const F = boxer, u = F.headH / 1.5;
+  if (!F.eyes[0] || !F.eyes[1]) return;
+  const eL = F.eyes[0].getWorldPosition(new THREE.Vector3()), eR = F.eyes[1].getWorldPosition(new THREE.Vector3()), mid = eL.clone().add(eR).multiplyScalar(0.5);
+  const meshes = []; F.wrap.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
+  const rc = new THREE.Raycaster(), back = new THREE.Vector3(0, 0, -1);
+  const tex = draw => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.lineCap = 'round'; draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const mark = (base, dx, dy, w, h, t, rot) => {
+    const from = new THREE.Vector3(base.x + dx * u, base.y + dy * u, base.z + 0.3 * u);
+    let z = base.z + 0.02 * u;
+    try { rc.set(from, back); rc.far = 0.6 * u; const hit = rc.intersectObjects(meshes, false)[0]; if (hit) z = hit.point.z; } catch (e) {}
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w * u, h * u), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
+    m.position.set(from.x, from.y, z + 0.003 * u); m.rotation.z = rot || 0;
+    scene.add(m); m.updateMatrixWorld(true); F.B.Head.attach(m); m.visible = false; faceMarks.push(m);
+  };
+  const line = (g, colr, wd, x0, y0, x1, y1) => { g.strokeStyle = colr; g.lineWidth = wd; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+  mark(eR, 0, -0.022, 0.05, 0.034, tex(g => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 30); r.addColorStop(0, 'rgba(70,10,55,0.8)'); r.addColorStop(1, 'rgba(90,20,40,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }));   // 80: swelling under one eye
+  mark(eL, 0.004, 0.027, 0.04, 0.03, tex(g => { line(g, '#2a0000', 8, 14, 16, 44, 27); line(g, '#9a0c0c', 3, 14, 16, 44, 27); line(g, '#7a0505', 3, 41, 27, 45, 44); line(g, '#7a0505', 3, 45, 44, 43, 60); }), 0.25);   // 60: cut over the other
+  mark(mid, 0, -0.058, 0.03, 0.05, tex(g => { line(g, '#6e0303', 5, 23, 6, 20, 34); line(g, '#6e0303', 4, 20, 34, 22, 58); line(g, '#6e0303', 5, 42, 6, 45, 40); }));   // 42: bloody nose
+  mark(mid, 0.012, -0.1, 0.022, 0.045, tex(g => { line(g, '#6e0303', 10, 30, 6, 34, 58); }));   // 25: split lip
+}
+const FACE_AT = [80, 60, 42, 25];
+const BONES = ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand',
+               'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
+function rigFighter(F, m, isMe) {
+  m.traverse(o => { if (o.isSkinnedMesh) { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; } });
   const bone = n => { let r = null; m.traverse(o => { if (!r && o.isBone && o.name.replace(/_\d+$/, '') === n) r = o; }); return r; };
   const B = {};
-  for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand',
-                   'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) {
-    B[n] = bone(n); if (!B[n]) return;           // unexpected skeleton: keep the built-in avatar
-  }
+  for (const n of BONES) { B[n] = bone(n); if (!B[n]) return; }             // unexpected skeleton: keep the built-in avatar
   const wrap = new THREE.Group(); wrap.add(m); scene.add(wrap);
   wrap.updateMatrixWorld(true);
   // stand the model on y = 0 using its feet, and measure how tall its head bone is
@@ -500,21 +724,37 @@ loader.load('models/animated_boxer.glb', g => {
   const hipsW = B.Hips.getWorldPosition(new THREE.Vector3());
   m.position.set(-hipsW.x, -footY + 0.08, -hipsW.z);
   wrap.updateMatrixWorld(true);
-  boxer.wrap = wrap; boxer.B = B;
-  boxer.headH = B.Head.getWorldPosition(new THREE.Vector3()).y;
-  boxer.headQ0 = B.Head.getWorldQuaternion(new THREE.Quaternion());
-  boxer.hipsPos0 = B.Hips.position.clone();
-  boxer.driven = Object.values(B).map(b => ({ b, q: b.quaternion.clone() }));
-  boxer.maxHeadY = 1.55;
-  boxer.spineBones = ['Spine', 'Spine1', 'Spine2'].map(bone).filter(Boolean);
-  boxer.neck = bone('Neck');
-  for (const b of [...boxer.spineBones, boxer.neck]) if (b) boxer.driven.push({ b, q: b.quaternion.clone() });
-  boxer.bodyYaw = null; boxer.anchor = new THREE.Vector3(); boxer.anchorInit = false;
-  boxer.steps = [0, 1].map(() => ({ p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), t: -1, init: false }));
-  boxer.lastStep = 1;
-  B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01);   // bare hands are hidden inside the gloves
+  F.wrap = wrap; F.B = B; F.isMe = isMe;
+  F.headH = B.Head.getWorldPosition(new THREE.Vector3()).y;
+  F.headQ0 = B.Head.getWorldQuaternion(new THREE.Quaternion());
+  F.hipsPos0 = B.Hips.position.clone();
+  F.driven = Object.values(B).map(b => ({ b, q: b.quaternion.clone() }));
+  F.maxHeadY = 1.55;
+  F.spineBones = ['Spine', 'Spine1', 'Spine2'].map(bone).filter(Boolean);
+  F.neck = bone('Neck');
+  F.eyes = [bone('LeftEye'), bone('RightEye')];
+  for (const b of [...F.spineBones, F.neck]) if (b) F.driven.push({ b, q: b.quaternion.clone() });
+  F.bodyYaw = null; F.anchor = new THREE.Vector3(); F.anchorInit = false; F.fallRoll = 0;
+  F.steps = [0, 1].map(() => ({ p: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), t: -1, init: false }));
+  F.lastStep = 1;
+  F.flinch = isMe ? { t: 9, dur: 0.45, dir: new THREE.Vector3(0, 0, 1), head: true, pow: 0 } : flinchS;
+  B.LeftHand.scale.setScalar(0.01); B.RightHand.scale.setScalar(0.01);     // bare hands are hidden inside the gloves
+  F.neckLen = F.neck ? F.neck.getWorldPosition(new THREE.Vector3()).distanceTo(B.Head.getWorldPosition(new THREE.Vector3())) : 0;
+  if (isMe) (F.neck || B.Head).scale.setScalar(0.001);                      // my own head would block my eyes: it folds into the collar
+  m.traverse(o => { if (o.isSkinnedMesh && o.material && o.material.map && !skinMats.includes(o.material)) { o.material.userData.r0 = o.material.roughness; skinMats.push(o.material); } });
   wrap.visible = false;
-  boxer.ready = true;
+  F.ready = true;
+}
+loader.load('models/animated_boxer.glb', g => {
+  const m = g.scene;
+  const junk = [];
+  m.traverse(o => { if (/^(Boxsack|Kette|Halterung|Plane)/.test(o.name)) junk.push(o); });
+  for (const o of junk) o.removeFromParent();   // punching bag, chains and floor that ship with the model
+  let mine = null;
+  try { mine = cloneSkinned(m); } catch (e) {}
+  rigFighter(boxer, m, false);
+  if (boxer.ready && mine) rigFighter(me, mine, true);
+  if (boxer.ready && typeof onFighterReady === 'function') onFighterReady();
 }, undefined, () => {});
 
 // bone helpers: rotate a bone (in world space) so the direction `from` points along `to`
@@ -561,18 +801,51 @@ function flinch(dir, head, damage) {
   flinchS.dur = damage >= 24 ? 0.9 : 0.45;       // a big shot leaves him rocked for longer
   flinchS.t = 0;
 }
-function poseBoxer(hd, headQuat, ryaw, dt) {
-  const B = boxer.B, w = boxer.wrap, fs = flinchS;
-  boxer.maxHeadY = Math.max(boxer.maxHeadY, Math.min(hd.y, 2.1));        // learn the player's standing height
+const _up2 = new THREE.Vector3(), _ch = new THREE.Vector3(), _out = new THREE.Vector3(), _dv = new THREE.Vector3(), _cc = new THREE.Vector3();
+function aimSeg(A, child, dir) {                 // point the bone A (towards its child) along a world direction
+  A.getWorldPosition(_ba); child.getWorldPosition(_bb);
+  aimBone(A, _bt.subVectors(_bb, _ba), _dv.copy(dir));
+}
+function poseDown(F, fall, byaw, an) {           // knocked out: he topples backwards and lies limp on the canvas
+  const B = F.B, w = F.wrap, k = fall * fall;    // speeds up as he goes, like a real fall
+  w.rotation.set(-k * 1.5, byaw + BOXER_YAW, F.fallRoll * k, 'YXZ');
+  w.position.set(an.x, k * 0.16, an.z);
+  w.updateMatrixWorld(true);
+  F.steps[0].init = F.steps[1].init = false;
+  B.Hips.getWorldPosition(_ba); B.Head.getWorldPosition(_bb);
+  _up2.subVectors(_bb, _ba).normalize();                                   // along his spine
+  _ch.set(0, 0, 1).applyQuaternion(w.quaternion);                          // out of his chest
+  _cc.copy(_ba).lerp(_bb, 0.7);
+  const fl = (1 - k) * 0.8;                                                // limbs trail behind while he is still falling
+  for (const [U, Fo, H, bent] of [[B.LeftArm, B.LeftForeArm, B.LeftHand, true], [B.RightArm, B.RightForeArm, B.RightHand, false]]) {
+    U.getWorldPosition(_out); _out.sub(_cc); _out.addScaledVector(_up2, -_out.dot(_up2)); _out.addScaledVector(_ch, -_out.dot(_ch));
+    if (_out.lengthSq() < 1e-8) continue;
+    _out.normalize();
+    aimSeg(U, Fo, _e.copy(_out).multiplyScalar(0.8).addScaledVector(_up2, bent ? 0.1 : -0.55).addScaledVector(_ch, fl));
+    aimSeg(Fo, H, _e.copy(_out).multiplyScalar(bent ? 0.25 : 0.45).addScaledVector(_up2, bent ? 0.95 : -0.8).addScaledVector(_ch, fl * 0.7));
+  }
+  for (const [U, L, Ft, bent] of [[B.LeftUpLeg, B.LeftLeg, B.LeftFoot, false], [B.RightUpLeg, B.RightLeg, B.RightFoot, true]]) {
+    U.getWorldPosition(_out); _out.sub(_ba); _out.addScaledVector(_up2, -_out.dot(_up2)); _out.addScaledVector(_ch, -_out.dot(_ch));
+    if (_out.lengthSq() < 1e-8) continue;
+    _out.normalize();
+    aimSeg(U, L, _e.copy(_up2).multiplyScalar(bent ? -0.75 : -0.95).addScaledVector(_out, 0.28).addScaledVector(_ch, bent ? 0.62 * k : fl * 0.3));
+    aimSeg(L, Ft, _e.copy(_up2).multiplyScalar(bent ? -0.5 : -0.95).addScaledVector(_out, 0.15).addScaledVector(_ch, bent ? -0.86 * k : 0));
+  }
+  rotWorld(B.Head, _up2, 0.55 * k * (F.fallRoll < 0 ? -1 : 1));           // head rolls to the side
+}
+function poseFighter(F, hd, headQuat, ryaw, hands, rk, fall, dt) {
+  const B = F.B, w = F.wrap, fs = F.flinch;
+  F.maxHeadY = Math.max(F.maxHeadY, Math.min(hd.y, 2.1));                 // learn the player's standing height
   // the torso turns after the head, not with it: you can see him look around
-  if (boxer.bodyYaw === null) boxer.bodyYaw = ryaw;
-  let dy = angDiff(ryaw, boxer.bodyYaw);
-  if (Math.abs(dy) > 1.0) { boxer.bodyYaw = ryaw - Math.sign(dy) * 1.0; dy = Math.sign(dy) * 1.0; }
-  boxer.bodyYaw += dy * (1 - Math.exp(-dt * 3.5));
-  const byaw = boxer.bodyYaw;
+  if (F.bodyYaw === null) F.bodyYaw = ryaw;
+  let dy = angDiff(ryaw, F.bodyYaw);
+  if (Math.abs(dy) > 1.0) { F.bodyYaw = ryaw - Math.sign(dy) * 1.0; dy = Math.sign(dy) * 1.0; }
+  F.bodyYaw += dy * (1 - Math.exp(-dt * 3.5));
+  const byaw = F.bodyYaw;
   // the hips trail the head, so moving or slipping the head makes the body lean instead of slide
-  const an = boxer.anchor;
-  if (!boxer.anchorInit || Math.hypot(hd.x - an.x, hd.z - an.z) > 1.0) { an.set(hd.x, 0, hd.z); boxer.anchorInit = true; }
+  const an = F.anchor;
+  if (fall) { /* stays where he dropped */ }
+  else if (!F.anchorInit || Math.hypot(hd.x - an.x, hd.z - an.z) > 1.0) { an.set(hd.x, 0, hd.z); F.anchorInit = true; }
   else {
     const k = 1 - Math.exp(-dt * 7);
     an.x += (hd.x - an.x) * k; an.z += (hd.z - an.z) * k;
@@ -585,27 +858,27 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
     const u = Math.min(1, fs.t / fs.dur);
     env = (u < 0.15 ? u / 0.15 : Math.pow(1 - (u - 0.15) / 0.85, 2)) * fs.pow;
   }
-  w.scale.setScalar((boxer.maxHeadY - 0.1) / boxer.headH * 1.05);        // a touch tall, so he stands with bent knees
-  w.rotation.set(-remote.fall * 1.5, byaw + BOXER_YAW, 0, 'YXZ');       // falls flat on his back when knocked out
-  w.position.set(an.x, remote.fall * 0.16, an.z);
+  w.scale.setScalar((F.maxHeadY - 0.1) / F.headH * 1.05);                // a touch tall, so he stands with bent knees
+  for (const d of F.driven) d.b.quaternion.copy(d.q);                    // back to the rest pose
+  B.Hips.position.copy(F.hipsPos0);
+  if (fall) { poseDown(F, fall, byaw, an); return; }
+  w.rotation.set(0, byaw + BOXER_YAW, 0, 'YXZ');
+  w.position.set(an.x, 0, an.z);
   if (env && !fs.head) w.position.addScaledVector(fs.dir, 0.07 * env);   // a body shot shoves his hips back
-  for (const d of boxer.driven) d.b.quaternion.copy(d.q);                // back to the rest pose
-  B.Hips.position.copy(boxer.hipsPos0);
   w.updateMatrixWorld(true);
-  if (remote.fall) { boxer.steps[0].init = boxer.steps[1].init = false; return; }
   B.LeftFoot.getWorldPosition(_footL);
   const floorY = _footL.y;
   _fwd.set(-Math.sin(byaw), 0, -Math.cos(byaw)); _side.set(Math.cos(byaw), 0, -Math.sin(byaw));
   // footwork: each foot stays planted on the canvas and takes a real step when the body has moved away from it
   for (let i = 0; i < 2; i++) {
-    const st = boxer.steps[i];
+    const st = F.steps[i];
     _home.set(an.x, floorY, an.z).addScaledVector(_side, i ? 0.17 : -0.17).addScaledVector(_fwd, i ? -0.16 : 0.12);   // fighting stance, left foot leads
     const err = Math.hypot(_home.x - st.p.x, _home.z - st.p.z);
     if (!st.init || err > 1.2) { st.p.copy(_home); st.t = -1; st.init = true; }
-    else if (st.t < 0 && err > 0.2 && boxer.steps[1 - i].t < 0 && (boxer.lastStep !== i || err > 0.35)) {
+    else if (st.t < 0 && err > 0.2 && F.steps[1 - i].t < 0 && (F.lastStep !== i || err > 0.35)) {
       st.a.copy(st.p); _lead.subVectors(_home, st.p); _lead.y = 0;
       st.b.copy(_home).addScaledVector(_lead, 0.5);                       // step a little past, in the direction of travel
-      st.t = 0; boxer.lastStep = i;
+      st.t = 0; F.lastStep = i;
     }
     if (st.t >= 0) {
       st.t += dt / 0.2;
@@ -613,13 +886,13 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
       else { st.p.lerpVectors(st.a, st.b, st.t); st.p.y = floorY + Math.sin(Math.PI * st.t) * 0.1; }   // lift the foot mid-step
     }
   }
-  _footL.copy(boxer.steps[0].p); _footR.copy(boxer.steps[1].p);
-  const rk = remote.target && remote.target.k;                           // a kicking leg goes where the kick is
+  _footL.copy(F.steps[0].p); _footR.copy(F.steps[1].p);
   const kicking = Array.isArray(rk) && rk.length >= 4;
   if (kicking) (rk[3] < 0 ? _footL : _footR).set(+rk[0], +rk[1], +rk[2]);
 
   // where the head bone has to end up: under the headset, knocked along the strike while flinching
   _T.set(hd.x, hd.y - 0.1, hd.z);
+  if (F.isMe) { _T.y -= F.neckLen * w.scale.x; _T.addScaledVector(_fwd, -0.07); }   // my body hangs from the neck, a little behind my eyes
   if (env) {
     if (fs.head) _T.addScaledVector(fs.dir, 0.09 * env); else _T.y -= 0.05 * env;
     if (fs.dur > 0.5) _T.y -= 0.1 * env;                                  // rocked: his knees dip
@@ -630,7 +903,7 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
   };
   B.Head.getWorldPosition(_ba);
   shiftHips(0, _T.y - _ba.y, 0);                                          // height first: ducking bends the knees
-  const sp = boxer.spineBones;
+  const sp = F.spineBones;
   for (let i = 0; i < sp.length; i++) {                                   // then bend the spine, a share per bone, toward the head
     B.Head.getWorldPosition(_ba); sp[i].getWorldPosition(_bb);
     _bc.subVectors(_ba, _bb); _bd.subVectors(_T, _bb);
@@ -641,7 +914,7 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
   }
   if (sp.length) {
     const top = sp[sp.length - 1];
-    const hl = remote.hands[0].position, hr = remote.hands[1].position;
+    const hl = hands[0].position, hr = hands[1].position;
     const ext = (hr.x - hl.x) * _fwd.x + (hr.z - hl.z) * _fwd.z;          // shoulders turn into whichever glove is further forward
     let twist = Math.max(-0.6, Math.min(0.6, ext * 1.1));
     if (env && fs.head) twist -= fs.dir.dot(_side) * 0.3 * env;           // a hook turns his shoulders with it
@@ -654,17 +927,17 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
   }
   // neck and head follow the headset; a head shot snaps the head away from the strike
   _yawQ.setFromAxisAngle(UP, BOXER_YAW);
-  _hq.copy(headQuat).multiply(_yawQ).multiply(boxer.headQ0);
+  _hq.copy(headQuat).multiply(_yawQ).multiply(F.headQ0);
   if (env && fs.head) {
     _ax.crossVectors(UP, fs.dir);
     if (_ax.lengthSq() > 1e-6) { _qa.setFromAxisAngle(_ax.normalize(), 0.55 * env); _hq.premultiply(_qa); }
     _qa.setFromAxisAngle(UP, -fs.dir.dot(_side) * 0.6 * env); _hq.premultiply(_qa);
   }
-  if (boxer.neck) {
+  if (F.neck) {
     B.Head.getWorldQuaternion(_bw);
     _qb.copy(_hq).multiply(_qi.copy(_bw).invert());                       // rotation the head still needs; the neck takes 40% of it
     _qa.identity().slerp(_qb, 0.4);
-    boxer.neck.getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(boxer.neck, _bw); boxer.neck.updateMatrixWorld(true);
+    F.neck.getWorldQuaternion(_bw); _bw.premultiply(_qa); setWorldQuat(F.neck, _bw); F.neck.updateMatrixWorld(true);
   }
   B.Head.getWorldPosition(_ba);
   shiftHips(_T.x - _ba.x, _T.y - _ba.y, _T.z - _ba.z);                    // close whatever gap is left so the head is exact
@@ -673,9 +946,9 @@ function poseBoxer(hd, headQuat, ryaw, dt) {
   solveLimb(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _footL, _fwd);
   solveLimb(B.RightUpLeg, B.RightLeg, B.RightFoot, _footR, _fwd);
   _pole.copy(_side).multiplyScalar(-0.5); _pole.y -= 1;
-  solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(remote.hands[0]), _pole);
+  solveLimb(B.LeftArm, B.LeftForeArm, B.LeftHand, wristOf(hands[0]), _pole);
   _pole.copy(_side).multiplyScalar(0.5); _pole.y -= 1;
-  solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(remote.hands[1]), _pole);
+  solveLimb(B.RightArm, B.RightForeArm, B.RightHand, wristOf(hands[1]), _pole);
 }
 
 // ---------- networking ----------
@@ -720,6 +993,7 @@ const HELP = 'VR: punch, block with your gloves, squeeze GRIP to kick (hand heig
 function onConnected() { enterFight('Connected — press ENTER VR.  ' + HELP); }
 function enterFight(text) {
   connected = true;
+  qHold = performance.now() + 8000;             // let shaders compile before judging the frame rate
   reset();
   rig.position.set(0, 0, isHost ? 1 : -1);      // 2 m apart, facing each other
   rig.rotation.y = isHost ? 0 : Math.PI;
@@ -740,14 +1014,17 @@ function onData(d) {
     if (now > ignoreHpUntil && typeof d.hp === 'number') remoteHp = d.hp;
   } else if (d.t === 'hit') {
     if (hp > 0 && remoteHp > 0) {
-      const dmg = Math.max(1, Math.min(30, Math.round(+d.damage || 0)));
+      const dmg = Math.max(1, Math.min(30, Math.round(+d.damage || 0))), r = curRound();
+      r.taken += dmg; r.absorbed++; lastIn = { damage: dmg, head: !!d.head };
+      if (d.head && (dmg >= 14 || hp < 55)) bleed(d.p, dmg, true);          // early on a shot only sprays sweat; blood comes with damage
       hp = Math.max(0, hp - dmg);
-      vig = Math.min(1, 0.45 + dmg / 40); cheer(dmg / 120, 0.5);
+      vig = Math.min(1, 0.45 + dmg / 40); cheer(dmg / 120, 0.5); if (dmg >= 18) ooh(0.35);
       buzz(0, 1, 100 + dmg * 5); buzz(1, 1, 100 + dmg * 5);
       thud(0.5 + dmg / 30, d.head ? 500 : 300);
-      spark(d.p, 0xffdd33); bleed(d.p, dmg, d.head);
+      spark(d.p, 0xffdd33); spray(d.p, null, d.head ? 10 : 4);
     }
   } else if (d.t === 'block') {                  // I blocked their punch
+    curRound().blocked++;
     buzz(0, 0.4, 60); buzz(1, 0.4, 60);
     thud(0.5, 2500);
     spark(d.p, 0xffffff);
@@ -760,13 +1037,15 @@ function reset() {
   hp = 100; remoteHp = 100; koAt = 0; koMesh.visible = false; remote.fall = 0; clearBlood();
   if (bot) { bot.hp = 100; bot.atk = null; bot.next = 2; bot.stun = 0; }
   ignoreHpUntil = performance.now() + 500;      // ignore stale hp packets still in flight
-  fightStart = performance.now(); lastPhase = ''; resting = false; stamina = 100; vig = 0;
-  bell(1); say('Round one. Fight!');
-  if (crowdGain) cheer(0.12, 1.5);
+  fightStart = performance.now() + 3500;         // a few seconds to square up before the first bell
+  lastPhase = ''; resting = true; stamina = 100; vig = 0;
+  cardUntil = 0; pendingCard = null; cardFor = -1; slowUntil = 0; newStats();
+  lastOut = { damage: 0, head: false }; lastIn = { damage: 0, head: false };
+  if (crowdGain) cheer(0.15, 2.5);
 }
 
 function tryRestart() {
-  if (koAt && performance.now() - koAt > 1000) { send({ t: 'restart' }); reset(); return true; }
+  if (koAt && performance.now() - koAt > 2600) { send({ t: 'restart' }); reset(); return true; }
   return false;
 }
 
@@ -821,12 +1100,16 @@ function startBot(level) {
 }
 window.__dbg.skip = s => { fightStart -= s * 1000; };
 window.__dbg.look =(y, p) => { yaw = y; pitch = p; };
-window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
+window.__dbg.setQuality = q => setQuality(q);
+window.__dbg.hurt = v => { if (bot) bot.hp = v; };
+window.__dbg.hit = (dmg, head) => { camera.getWorldPosition(_p); onData({ t: 'hit', damage: dmg, head: !!head, p: [_p.x, _p.y - 0.05, _p.z - 0.1] }); };
+window.__dbg.state = () => ({ hp, remoteHp, koAt, resting, quality, stats, faceMarks: faceMarks.length, bot: bot && { x: bot.pos.x, z: bot.pos.z, atk: !!bot.atk, slip: !!bot.slip } });
 for (const b of document.querySelectorAll('[data-bot]')) b.onclick = () => startBot(+b.dataset.bot);
 function botReceive(msg) {                        // what the bot does with the messages I would send a human
   if (msg.t !== 'hit' || bot.hp <= 0 || hp <= 0) return;
   bot.hp = Math.max(0, bot.hp - msg.damage);
-  bot.stun = 0.3; bot.recoil = 1;
+  const big = msg.damage >= 22;                                  // a heavy shot leaves him rocked
+  bot.stun = big ? 0.9 : 0.3; bot.recoil = big ? 1.6 : 1;
   if (bot.atk && bot.atk.t < bot.L.windup) bot.atk = null;     // a clean hit interrupts a punch he was loading
 }
 const _bh = new THREE.Vector3(), _bF = new THREE.Vector3(), _bS = new THREE.Vector3(), _bg = [new THREE.Vector3(), new THREE.Vector3()];
@@ -859,7 +1142,7 @@ function updateBot(dt, vr) {
   bot.stun = Math.max(0, bot.stun - dt); bot.recoil = Math.max(0, bot.recoil - dt * 4);
   const alive = bot.hp > 0 && hp > 0 && !resting && !koAt;
   if (alive && !bot.atk) {                                        // footwork: hold punching range, circle a little
-    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed - (bot.stun ? 0.8 : 0);
+    const v = Math.max(-1, Math.min(1, (dist - 0.95) * 3)) * L.speed * (bot.hp < 35 ? 0.7 : 1) - (bot.stun ? 0.8 : 0);   // hurt: slower on his feet
     const c = Math.sin(tNow / 1700) * 0.25;
     bot.pos.x += (dx * v - dz * c) * dt; bot.pos.z += (dz * v + dx * c) * dt;
     clampCage(bot.pos, CAGE_AP - 0.5);
@@ -886,7 +1169,7 @@ function updateBot(dt, vr) {
      .addScaledVector(_bF, -0.1 * bot.recoil + lean * 0.1).addScaledVector(_bS, Math.sin(tNow / 610) * 0.04 + sx);
   bot.guardT -= dt;                                               // guard: mostly high, sometimes low
   if (bot.guardT <= 0) { bot.low = Math.random() < 0.35; bot.guardT = 1.5 + Math.random() * 2.5; }
-  const gy = bot.low ? -0.42 : -0.1;
+  const gy = (bot.low ? -0.42 : -0.1) - (bot.hp < 35 ? 0.07 : 0);        // hurt: the hands start to drop
   _bg[0].copy(_bh).addScaledVector(_bF, 0.30).addScaledVector(_bS, -0.11); _bg[0].y += gy;
   _bg[1].copy(_bh).addScaledVector(_bF, 0.27).addScaledVector(_bS, 0.11); _bg[1].y += gy - 0.03;
   for (let i = 0; i < 2; i++) {                                   // hands are never still; fists point up in the guard
@@ -969,6 +1252,7 @@ addEventListener('mousemove', e => {
   pitch = Math.max(-1.4, Math.min(1.4, pitch - e.movementY * 0.0025));
 });
 renderer.xr.addEventListener('sessionend', () => { camera.position.set(0, 1.6, 0); });
+renderer.xr.addEventListener('sessionstart', () => { qHold = performance.now() + 6000; qAcc = qN = 0; });   // ignore the stutter while shaders compile
 addEventListener('resize', () => {
   if (renderer.xr.isPresenting) return;
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -998,6 +1282,8 @@ function solveArm(S, H, sign, upper, fore) {     // two-bone IK, elbow pushed do
   setSeg(upper, S, _e); setSeg(fore, _e, H);
 }
 const handState = [0, 1].map(() => ({ prev: new THREE.Vector3(), has: false, lastHit: 0 }));
+const _mp = new THREE.Vector3(), _mq = new THREE.Quaternion(), _meul = new THREE.Euler(), _mk = [0, 0, 0, 1];
+const myHands = [0, 1].map(() => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }));
 const r3 = n => Math.round(n * 1000) / 1000;
 function pose(o) {
   o.getWorldPosition(_p); o.getWorldQuaternion(_q);
@@ -1013,9 +1299,15 @@ function applyPose(obj, a, snap, k) {
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const dt = Math.max(0.001, Math.min((now - last) / 1000, 0.1));
+  const raw = (now - last) / 1000, dt = Math.max(0.001, Math.min(raw, 0.1));
   last = now;
   const vr = renderer.xr.isPresenting;
+  const sdt = dt * (now < slowUntil ? 0.3 : 1);   // the finish plays in slow motion
+  if (now < qHold) qAcc = qN = 0; else if (raw < 0.25) { qAcc += raw; qN++; }   // a long gap is a pause (headset off), not a slow frame
+  if (qN >= 120) {                                // two seconds of frames: is the headset keeping up?
+    const avg = qAcc / qN; qAcc = qN = 0;
+    if (connected && now > qHold && quality > 0 && avg > (vr ? 1 / 55 : 1 / 24)) { setQuality(quality - 1); qHold = now + 4000; }
+  }
 
   // --- movement ---
   let mx = 0, mz = 0;
@@ -1054,8 +1346,10 @@ renderer.setAnimationLoop(() => {
   rig.updateMatrixWorld(true);
 
   // --- remote avatar ---
-  if (bot && connected) updateBot(dt, vr);
-  remote.fall = remoteHp <= 0 ? Math.min(1, (remote.fall || 0) + dt / 0.5) : 0;      // knocked down on KO
+  if (bot && connected) updateBot(sdt, vr);
+  const wasDown = remote.fall >= 1;
+  remote.fall = remoteHp <= 0 ? Math.min(1, (remote.fall || 0) + sdt / 0.8) : 0;      // knocked down on KO
+  if (!wasDown && remote.fall >= 1) { thud(1.3, 180); cheer(0.3, 3); }               // he hits the canvas
   remote.hands[0].visible = remote.hands[1].visible = remote.bar.visible = !remote.fall;
   if (remote.target) {
     const snap = !remote.seen;
@@ -1076,7 +1370,8 @@ renderer.setAnimationLoop(() => {
     for (const a of remote.arms) a[0].visible = a[1].visible = !useBoxer;
     if (useBoxer) {
       boxer.wrap.visible = connected;
-      poseBoxer(hd, remote.head.quaternion, ryaw, dt);
+      poseFighter(boxer, hd, remote.head.quaternion, ryaw, remote.hands, remote.target.k, remote.fall, sdt);
+      for (let i = 0; i < faceMarks.length; i++) faceMarks[i].visible = remoteHp < FACE_AT[i];
     } else for (let s = 0; s < 2; s++) {
       const sign = s ? 1 : -1;
       _sh.set(hd.x, hd.y - 0.23, hd.z).addScaledVector(_side, sign * 0.2);
@@ -1086,32 +1381,66 @@ renderer.setAnimationLoop(() => {
     camera.getWorldQuaternion(_q); remote.bar.quaternion.copy(_q);
     remote.seen = true; remote.group.visible = connected;
   }
+  // --- my own body: arms, chest and legs under the headset ---
+  if (me.ready) {
+    me.wrap.visible = connected;
+    if (connected) {
+      camera.getWorldPosition(_mp); camera.getWorldQuaternion(_mq);
+      const li = ctrls[1].userData.hand === 'left' ? 1 : 0;
+      for (let i = 0; i < 2; i++) {
+        const o = vr ? ctrls[i ? 1 - li : li].userData.glove : desk[i];
+        o.getWorldPosition(myHands[i].position); o.getWorldQuaternion(myHands[i].quaternion);
+      }
+      if (kick.t >= 0) { _mk[0] = kick.pos.x; _mk[1] = kick.pos.y; _mk[2] = kick.pos.z; _mk[3] = kick.side; }
+      poseFighter(me, _mp, _mq, _meul.setFromQuaternion(_mq, 'YXZ').y, myHands, kick.t >= 0 ? _mk : null, 0, dt);
+    }
+  }
   remote.bar.setHp(remoteHp);
   myBar.setHp(hp);
   myBar.visible = connected;
 
-  // --- KO state ---
+  // --- fight flow: walk-in, rounds, rests, finish ---
   let ko = connected && (hp <= 0 || remoteHp <= 0);
   if (connected && !koAt) {
-    if (ko) { koAt = now; bell(3); say(hp <= 0 ? 'Knockout. You lose.' : 'Knockout! You win!'); cheer(0.3, 4); showKO('KO', (hp <= 0 ? 'YOU LOSE' : 'YOU WIN') + ' — trigger / click to restart'); }
-    else {                                        // 3 rounds with a rest between; no finish = decision on health left
-      const el = (now - fightStart) / 1000, cyc = ROUND_S + REST_S, rnd = Math.floor(el / cyc), into = el - rnd * cyc;
+    const el = (now - fightStart) / 1000, cyc = ROUND_S + REST_S;
+    if (ko) {
+      koAt = now; slowUntil = now + 1700;
+      const won = hp > 0, fin = won ? lastOut : lastIn;
+      const rn = Math.min(ROUNDS, Math.floor(Math.max(0, el) / cyc) + 1), into = Math.max(0, Math.min(ROUND_S, el - (rn - 1) * cyc));
+      if (boxer.ready) boxer.fallRoll = Math.random() < 0.5 ? -0.25 : 0.25;
+      bell(3); say(won ? 'Knockout! You win!' : 'Knockout. You lose.'); cheer(0.35, 5);
+      pendingCard = [fin.head && fin.damage >= 16 ? 'KO' : 'TKO', (won ? 'YOU WIN' : 'YOU LOSE') + '  ·  ROUND ' + rn + '  ' + fmt(into), statRows()];
+    } else if (el < 0) {                          // walk-in: a few seconds before the first bell
+      resting = true;
+      if (lastPhase !== 'i') { lastPhase = 'i'; card('ROUND 1', 'GET READY', null, 2.6); say('Round one'); }
+      setBoard('ROUND 1   ' + fmt(ROUND_S));
+    } else {                                      // 3 rounds with a rest between; no finish = the judges' scorecards
+      const rnd = Math.floor(el / cyc), into = el - rnd * cyc;
       resting = into >= ROUND_S;
       const phase = rnd + (resting ? 'r' : 'f');
       if (phase !== lastPhase) {
         if (el >= ROUNDS * cyc - REST_S) {
-          koAt = now; bell(3); say('It goes to the judges. ' + (hp > remoteHp ? 'You win!' : hp < remoteHp ? 'You lose.' : 'It is a draw.')); cheer(0.2, 3);
-          showKO('DECISION', (hp > remoteHp ? 'YOU WIN' : hp < remoteHp ? 'YOU LOSE' : 'DRAW') + ' — trigger / click to restart');
+          const j = judge();
+          koAt = now; bell(3); say('It goes to the judges. ' + (j.res > 0 ? 'You win!' : j.res < 0 ? 'You lose.' : 'It is a draw.')); cheer(0.25, 4);
+          card(j.big, j.sub, j.rows);
         } else if (resting) {                     // end of round: bell, both corners recover a little
+          const r = stats.rounds[Math.min(ROUNDS - 1, rnd)];
           bell(2); say('End of round ' + (rnd + 1)); cheer(0.1, 2); hp = Math.min(100, hp + 15); if (bot) bot.hp = Math.min(100, bot.hp + 15);
-        } else if (lastPhase) { bell(1); say('Round ' + (rnd + 1) + '. Fight!'); }
+          card('END OF ROUND ' + (rnd + 1), 'DAMAGE   ' + r.dealt + ' – ' + r.taken, null, 5);
+        } else { bell(1); say('Fight!'); card('FIGHT!', '', null, 1.1); cheer(0.12, 1.5); }
         lastPhase = phase;
       }
+      if (resting && cyc - into < 3 && cardFor !== rnd && rnd + 1 < ROUNDS && !koAt) { cardFor = rnd; card('ROUND ' + (rnd + 2), 'GET READY', null, 2.6); say('Round ' + (rnd + 2)); }
       const left = Math.max(0, Math.ceil((resting ? cyc : ROUND_S) - into));
-      setBoard((resting ? 'REST  ' : 'ROUND ' + (rnd + 1) + '   ') + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'));
+      setBoard((resting ? 'REST  ' : 'ROUND ' + (rnd + 1) + '   ') + fmt(left));
     }
   }
   if (koAt) { ko = true; resting = false; }
+  if (pendingCard && now - koAt > 1900) { card(...pendingCard); pendingCard = null; }
+  if (cardUntil) {
+    koMesh.material.opacity = Math.min(1, Math.max(0, (cardUntil - now) / 300));
+    if (now >= cardUntil) { koMesh.visible = false; cardUntil = 0; }
+  }
   board.visible = connected && !koAt;
 
   // --- hit detection (my gloves vs their head/body) ---
@@ -1129,7 +1458,7 @@ renderer.setAnimationLoop(() => {
     // BLOCK: my glove ran into one of their gloves first -> punch is dead, no damage
     if (_p.distanceTo(remote.hands[0].position) < GLOVE_R * 2 + 0.03 || _p.distanceTo(remote.hands[1].position) < GLOVE_R * 2 + 0.03) {
       st.lastHit = now;
-      send({ t: 'block', p: at }); stamina = Math.max(0, stamina - 4); staminaAt = now;
+      send({ t: 'block', p: at }); stamina = Math.max(0, stamina - 4); staminaAt = now; curRound().stuffed++;
       spark(at, 0xffffff); thud(0.5, 2500); buzz(i, 0.3, 50);
       continue;
     }
@@ -1142,8 +1471,10 @@ renderer.setAnimationLoop(() => {
       const damage = Math.round(base * Math.min(1.5, Math.max(0.6, speed / 4)) * (0.55 + 0.45 * stamina / 100));   // harder punch = more damage; tired arms hit softer
       stamina = Math.max(0, stamina - 7); staminaAt = now; cheer(damage / 120, 0.5);
       st.lastHit = now;
+      { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head: base === 20 }; }
+      if (base === 20 && (damage >= 14 || remoteHp < 55)) bleed(at, damage, true);
       send({ t: 'hit', damage, head: base === 20, p: at }); flinch(_vel, base === 20, damage);
-      spark(at, 0xffdd33); bleed(at, damage, base === 20); thud(0.4 + damage / 40, base === 20 ? 500 : 300);
+      spark(at, 0xffdd33); spray(at, _vel, base === 20 ? 10 : 4); thud(0.4 + damage / 40, base === 20 ? 500 : 300); if (damage >= 20) ooh(0.4);
       buzz(i, Math.min(1, 0.4 + damage / 30), 80 + damage * 3);
     }
   }
@@ -1156,12 +1487,12 @@ renderer.setAnimationLoop(() => {
     else {
       kick.pos.lerpVectors(kick.start, kick.target, Math.sin(Math.PI * u));
       setSeg(kickLeg, kick.hip, kick.pos); kickFoot.position.copy(kick.pos);
-      kickLeg.visible = kickFoot.visible = true;
+      kickLeg.visible = kickFoot.visible = !me.ready;        // with a body, my real leg does the kicking
       if (!kick.hit && u > 0.35 && u < 0.6 && connected && remote.seen && !ko && !resting) {
         const f = kick.pos, at = [r3(f.x), r3(f.y), r3(f.z)], hd = remote.head.position, b = remote.body.position;
         if (f.distanceTo(remote.hands[0].position) < 0.24 || f.distanceTo(remote.hands[1].position) < 0.24) {
           kick.hit = true;                         // they caught it on a glove
-          send({ t: 'block', p: at }); spark(at, 0xffffff); thud(0.6, 2000);
+          send({ t: 'block', p: at }); spark(at, 0xffffff); thud(0.6, 2000); curRound().stuffed++;
         } else {
           let damage = 0, head = false;
           const hr = Math.hypot(f.x - b.x, f.z - b.z);
@@ -1171,21 +1502,23 @@ renderer.setAnimationLoop(() => {
           if (damage) {
             damage = Math.round(damage * kick.power); cheer(damage / 100, 0.6);
             kick.hit = true;
+            { const r = curRound(); r.dealt += damage; r.landed++; lastOut = { damage, head }; }
+            if (head && (damage >= 14 || remoteHp < 55)) bleed(at, damage, true);
             send({ t: 'hit', damage, head, p: at }); flinch(_kv.subVectors(kick.target, kick.start), head, damage);
-            spark(at, 0xffdd33); bleed(at, damage, head); thud(1, head ? 500 : 250); buzz(0, 0.7, 120); buzz(1, 0.7, 120);
+            spark(at, 0xffdd33); spray(at, _kv, head ? 12 : 5); thud(1, head ? 500 : 250); buzz(0, 0.7, 120); buzz(1, 0.7, 120); if (damage >= 20) ooh(0.45);
           }
         }
       }
     }
   }
 
-  updateBlood(dt);
+  updateBlood(sdt); updateSweat(sdt);
   for (const s of sparks) {
     if (!s.visible) continue;
-    s.userData.t += dt;
-    const k = s.userData.t / 0.18;
+    s.userData.t += sdt;
+    const k = s.userData.t / 0.14;
     if (k >= 1) s.visible = false;
-    else { s.scale.setScalar(0.5 + 2.5 * k); s.material.opacity = 1 - k; }
+    else { s.scale.setScalar(0.4 + 1.3 * k); s.material.opacity = 0.45 * (1 - k); }   // a soft puff, not a fireball
   }
 
   // --- send my state 30x/sec ---
@@ -1206,12 +1539,18 @@ renderer.setAnimationLoop(() => {
     if (renderer.xr.isPresenting) vignette.scale.set(1, 1, 1);
     else { const hh = 0.35 * Math.tan(camera.fov * Math.PI / 360) / 0.65 * 1.1; vignette.scale.set(hh * camera.aspect, hh, 1); }
   }
-  blob.visible = connected && remote.seen && !remote.fall;
+  blob.visible = quality < 2 && connected && remote.seen && !remote.fall;   // only when real shadows are switched off
   if (blob.visible) { blob.position.x = remote.head.position.x; blob.position.z = remote.head.position.z; }
   if (connected && remote.seen && !koAt && remoteHp < 40 && now - lowBleedAt > 1300) {     // a badly hurt opponent keeps dripping
     lowBleedAt = now; const h = remote.head.position; bleed([h.x, h.y - 0.05, h.z], 6, true);
   }
-  updateFlashes(dt);
+  const bo = koAt && hp <= 0 ? Math.min(0.8, (now - koAt) / 1500) : 0;   // knocked out: the lights go down
+  blackout.visible = bo > 0.01; blackout.material.opacity = bo;
+  if (connected && !koAt && hp > 0 && hp < 30 && now - beatAt > 720) { beatAt = now; heartbeat(); }
+  if (connected && !koAt && !resting && stamina < 35 && now - breathAt > 1100) { breathAt = now; breath(); }
+  const wet = Math.min(1, Math.max(0, (now - fightStart) / 150000));     // skin gets shinier with sweat as the fight goes on
+  for (const m of skinMats) m.roughness = m.userData.r0 - (m.userData.r0 - 0.36) * wet;
+  updateArena(dt, now);
   renderer.render(scene, camera);
 });
 </script>
